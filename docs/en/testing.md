@@ -49,6 +49,7 @@ Use a test account and device where possible. Do not erase an existing account o
 
 ## Current limitations
 
+- The band can disconnect from the Mac during use. The band has occasionally been reported to freeze and then restart. For a disconnect, note whether the app reconnects on its own. If the band freezes, note whether you see the band’s startup screen or return to its watch face. Include the firmware and Buddy version with your report.
 - Bluetooth recovery and extended task keep-awake need further testing across firmware versions. Extended screen-on sessions may end unexpectedly on the tested firmware; a successful API response alone does not prove physical illumination.
 - A band installation can complete without its final result reaching the Mac. Reconnect and check the running version before reinstalling.
 - Animation update rates are scheduling targets. Actual panel frame rate and power use have not been measured.

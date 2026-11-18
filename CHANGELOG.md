@@ -4,6 +4,10 @@
 
 Notable changes are documented here. Desktop and Buddy versions are maintained independently.
 
+## Documentation update (2026-11-18)
+
+- Updated the AI setup instructions and macOS screenshots, and documented reports of band disconnections and occasional freezes followed by a restart.
+
 ## [0.7.10] - 2026-11-13
 
 ### Improved

@@ -111,7 +111,16 @@ Ordinary ChatGPT and Claude chats do not currently provide automatic task synchr
 | Xiaomi Smart Band 9 | Targeted; physical verification is pending |
 | Smart Band 9 Pro / Active and other generations | Not supported |
 
-Bluetooth recovery and long-duration display retention are still being validated across firmware versions. See [testing and known limitations](docs/en/testing.md) for the current verification scope.
+## Known issues
+
+- The band can disconnect from the Mac during use.
+- The band has occasionally been reported to freeze and then restart.
+
+The triggers are still unknown. See [testing and limitations](docs/en/testing.md#current-limitations).
+
+## Release notes
+
+Desktop **0.7.10** and Buddy **0.5.21** improve recovery after a missed acknowledgement and retain the first connection error for diagnosis. [Full changelog](CHANGELOG.md).
 
 ## Privacy
 
