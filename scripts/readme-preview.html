@@ -45,7 +45,7 @@
   <div class="states"><span data-mode="thinking">Thinking</span><span data-mode="working">Working</span><span data-mode="attention">Needs you</span><span data-mode="resources">Resources</span></div>
   <div class="window-label eyebrow">THE DESKTOP APP</div>
   <div class="window"><iframe id="app" title="Production App UI with synthetic demonstration data"></iframe></div>
-  <footer><span><b>OPEN SOURCE</b> &nbsp; / &nbsp; macOS + Windows · Xiaomi Smart Band 9</span><span>Shared App UI · illustrative data</span></footer>
+  <footer><span><b>OPEN SOURCE</b> &nbsp; / &nbsp; <span id="platforms">macOS + Windows</span> · Xiaomi Smart Band 9</span><span>Shared App UI · illustrative data</span></footer>
 </div>
 <button id="demo-start" hidden>Play documentation demo</button>
 <script type="module">
@@ -53,6 +53,8 @@
   const params = new URLSearchParams(location.search), page = params.get('page') || 'hero';
   if (page !== 'hero') {
     document.querySelector('#stage').classList.add('gallery');
+    document.querySelector('#platforms').textContent = 'macOS';
+    document.querySelector('footer > span:last-child').textContent = 'App preview · illustrative data';
     document.querySelector('#page-label').textContent = {
       devices:'BAND MANAGEMENT',hooks:'AI CONNECTIONS',account:'ACCOUNT',settings:'SETTINGS',resources:'RESOURCE MONITORING',display:'DISPLAY & NOTIFICATIONS',buddy:'BUDDY',
     }[page];
@@ -72,6 +74,11 @@
       device:{battery:82,charging:false,firmware:'3.1.132',model:'Demo model',storageTotal:128e6,storageFree:102e6},
       metrics:{sampledAt:Date.now(),cpu:24,memory:{usedBytes:12*2**30,totalBytes:24*2**30,percent:50},disk:{usedBytes:240e9,totalBytes:1e12,percent:24}}},
   };
+  if (page === 'hooks') {
+    const guide = await fetch('../services/runtime/integration-guide.md');
+    if (!guide.ok) throw new Error('Unable to load bundled integration guide');
+    fixture.integration = {application: {name: 'MiBand Agent Buddy'}, guide: await guide.text()};
+  }
   let started=null;
   function updateDemo() {
     const elapsed=started===null?0:(performance.now()-started)/1000, phase=elapsed%16;

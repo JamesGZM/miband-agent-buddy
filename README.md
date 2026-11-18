@@ -97,9 +97,8 @@ Copy the complete setup instructions from **AI connections** into the AI tool yo
 
 | Tool | Connection |
 | --- | --- |
-| Codex | Project Hooks |
-| Claude Code | Project Hooks |
-| Claude Desktop Code | The Claude Code route for a local project |
+| Codex and Claude Code | Use a user-wide lifecycle callback supported by the host to invoke the bundled CLI. |
+| Claude Desktop Code | Use the Claude Code integration when the local Code session supports its callbacks. |
 | Custom tools, including DeepSeek-based harnesses | Lifecycle callbacks through the local integration interface |
 
 Ordinary ChatGPT and Claude chats do not currently provide automatic task synchronization. Custom integrations need actual task lifecycle events. See the [integration guide](docs/en/development/hooks.md) for setup details and supported events.

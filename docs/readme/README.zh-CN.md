@@ -97,9 +97,8 @@ macOS 打开 DMG 后，将 **MiBand Agent Buddy.app** 拖入 **Applications**；
 
 | 工具 | 接入方式 |
 | --- | --- |
-| Codex | 项目 Hooks |
-| Claude Code | 项目 Hooks |
-| Claude Desktop Code | 本地项目使用 Claude Code 接入方式 |
+| Codex、Claude Code | 在用户级别配置宿主支持的生命周期回调，由回调调用内置 CLI。 |
+| Claude Desktop Code | 本地 Code 会话若支持 Claude Code 回调，可沿用其接入方式。 |
 | 自定义工具，包括使用 DeepSeek 的 harness | 通过本地接入接口发送任务生命周期事件 |
 
 ChatGPT 和 Claude 的普通聊天目前不提供自动任务同步。自定义接入需要真实的任务生命周期事件。配置细节与支持的事件见[接入指南](../zh-CN/development/hooks.md)。

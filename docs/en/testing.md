@@ -66,3 +66,5 @@ Local preparation-recovery fix: 328 Node tests pass, including failed-reconnect 
 **Windows Bluetooth/SPP has not been tested on real Windows hardware.** Successful Actions compilation, Rust tests and NSIS packaging do not verify pairing, band communication, reconnection or continuous operation.
 
 Buddy 0.5.19 / code 41 has since been installed and acknowledged on the same NFC device. Its burst-paint coalescing is regression-tested; this is an installation/communication result, not a new physical dual-agent endurance result. The intended placement is on the desk beside the host computer.
+
+With desktop 0.7.10 and Buddy 0.5.21 (code 44), a local installation recorded the interconnect channel opening and an application acknowledgement. Long-duration stability and the cause of the reported foreground exit remain unverified.
