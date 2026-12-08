@@ -71,6 +71,9 @@ Tap the band screen to switch between Buddy and resource usage. Long-press to ex
 
 In **Settings**, **Keep awake during tasks** is off by default. When enabled, the idle countdown starts after all tasks finish. **Power saving** is also off by default. Manage Buddy installation and updates in **Band**; check app updates using the version control in **Settings → About**.
 
+> [!WARNING]
+> **Hardware and display wear**: Keeping the screen on continuously is a high-load usage pattern that can cause **rapid battery drain, device heating, accelerated battery wear**, and irreversible **AMOLED image retention or burn-in** on Xiaomi Smart Band 9. Keeping the band on a charger at high brightness for extended periods increases these risks. **Keep awake during tasks** is off by default; use it only when needed together with lower brightness, **Power saving** (brightness 25, 10 FPS), and a shorter idle wake duration. By enabling extended screen-on features, you acknowledge and accept these hardware wear risks.
+
 In **Settings → Task notifications**, **Task completion vibration** is off by default. Enable it for one vibration per completed AI task, including concurrent tasks that finish separately. Choose **Short** (default) or **Long**; the band system controls duration. It requires Buddy with vibration support and a host that sends real completion reports; tool completion, cancellation and approval requests do not trigger it. Settings separate appearance, startup/sync, band display, task notifications and about information.
 
 ## The desktop app
