@@ -40,14 +40,14 @@ test('entrypoint identity distinguishes linked CLI/runtime files from imports an
   }
 });
 
-test('retired source installers are absent while runtime compatibility entries remain', async () => {
-  for (const name of ['install_agent_hooks.mjs', 'install_codex_hooks.mjs']) {
-    await assert.rejects(stat(join(root, 'scripts', name)), {code: 'ENOENT'});
-  }
-  for (const name of ['mac/codex-hook.mjs', 'mac/buddy-runtime.mjs']) assert.ok((await stat(join(root, name))).isFile());
-  for (const name of ['services/runtime/bin/buddy-mcp.mjs', 'services/runtime/src/adapters/buddy-mcp.mjs']) {
+test('retired legacy hook entries and installers are absent while runtime entry remains', async () => {
+  for (const name of ['scripts/install_agent_hooks.mjs', 'scripts/install_codex_hooks.mjs',
+      'mac/codex-hook.mjs', 'services/runtime/bin/codex-hook.mjs', 'services/runtime/bin/agent-hook.mjs',
+      'services/runtime/bin/cursor-hook.mjs', 'services/runtime/bin/deliver-hook.mjs',
+      'services/runtime/bin/buddy-mcp.mjs', 'services/runtime/src/adapters/buddy-mcp.mjs']) {
     await assert.rejects(stat(join(root, name)), {code: 'ENOENT'});
   }
+  assert.ok((await stat(join(root, 'mac/buddy-runtime.mjs'))).isFile());
 });
 
 test('the public npm compatibility command prints the integration guide without changing host configuration', async t => {
@@ -118,4 +118,7 @@ test('setup requires stable conversation identity and acknowledged terminal reco
   assert.match(text, /One active conversation must remain one task across repeated messages/);
   assert.match(text, /Simulate failed terminal submission and cancelled background delivery/);
   assert.match(text, /Event count increasing is normal and is not task count increasing/);
+  assert.match(text, /Do not report `completed` when a parent turn pauses merely to wait for live subagents/);
+  assert.match(text, /prefer observing the orchestrator's thread\/task lifecycle/);
+  assert.match(text, /roll `needs_user` up onto the parent `session`/);
 });

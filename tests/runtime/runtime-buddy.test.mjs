@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {runtimeHarness, ack} from '../helpers/runtime.mjs';
 import {readBandPackage} from '../../services/runtime/src/adapters/band-package.mjs';
-import {initialBuddyState, checkedBuddyState, acknowledgedBuddyState} from '../../services/runtime/src/core/band-package-state.mjs';
+import {initialBuddyState, checkedBuddyState, acknowledgedBuddyState} from '../../services/runtime/src/core/runtime.mjs';
 import wire from '../../packages/buddy-shared/protocol/runtime.js';
 
 const available = {versionName: '0.5.4', versionCode: 16};

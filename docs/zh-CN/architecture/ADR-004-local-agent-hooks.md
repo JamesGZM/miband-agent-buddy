@@ -2,7 +2,7 @@
 
 [English](../../en/architecture/ADR-004-local-agent-hooks.md) · **简体中文** · [繁體中文](../../zh-TW/architecture/ADR-004-local-agent-hooks.md)
 
-历史决策：源码安装与 skill 分发已由 [ADR-016](ADR-016-bundled-integration.md) 取代。旧安装脚本已移除，原 npm 命令改为输出离线指南。下述事件合约与隐私决策仍适用。
+历史决策：源码安装、旧平台专用 Hook 发送器与 `/api/codex-event` 已由 [ADR-016](ADR-016-bundled-integration.md) 取代。旧安装脚本和旧发送器均已移除，原 npm 命令改为输出内置指南。下述隐私与匿名边界原则仍适用。
 
 ## 问题
 

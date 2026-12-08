@@ -12,35 +12,43 @@
 
 本機提交時限 300ms；宿主限制命令啟動並依對話序列化，獨立對話可並行呼叫 CLI，不建立無界程序佇列。客戶端排程和啟動另有延遲。均不等待藍牙或手環 ACK；失敗不得阻止原任務或反覆重試。每個對話的輪次與順序水位拒絕遲到、重複和重新開啟已結束輪次的事件；來源隔離並行客戶端，通用水位最多保留 128 個對話至重設或重新啟動。原生 Hooks 與通用接入不可重複統計同一對話。僅模型回報可能漏報取消；提問提醒必須有真實解除訊號。見 [ADR-016](../architecture/ADR-016-bundled-integration.md)。
 
-下文只記錄供既有設定使用的舊事件發送器。新接入遵循內建指南，不再提供平台專用原始碼安裝器。
+下文總結通用狀態合約、等待提醒規則、隱私邊界與非阻塞觀察約束。舊的平台專用 Hook 發送器和原始碼安裝器均已退役。
+
+## 通用狀態合約
+
+透過已驗證的已安裝應用呼叫 `--buddy-cli`：
+
+- `guide`：輸出內建[接入指南](../../../services/runtime/integration-guide.md)。
+- `status`：回傳彙總執行期活動（`source: "buddy-activity"`、`scope: "aggregate"`、`activeSessions`、`sessionCounts`、`eventCount`、`lastEventAt`）。
+- `report`：透過 `--source`、`--session`、`--run`、`--seq` 與 `--state` 提交匿名狀態變化。
+
+| 狀態 | 含義 |
+| --- | --- |
+| `thinking` | 開始或恢復思考 |
+| `working` | 執行工具或命令等工作 |
+| `needs_user` | 具備可靠解除生命週期的真實待確認或提問請求 |
+| `completed` | 執行成功完成（短暫顯示完成後轉為空閒） |
+| `cancelled` | 執行被中斷或作廢（空閒，不觸發完成震動） |
+| `failed` | 執行失敗結束（空閒，不觸發完成震動） |
+
+每個獨立主對話跨輪次複用同一組穩定的匿名 `source` + `session`，新輪次遞增 `run`，同輪次內遞增 `seq`。子智能體、委託任務與背景子工作均歸屬於父級邏輯任務（手環上合併為 1 個任務，不單獨拆出任務）：當父級僅因等待存活子任務而結束目前輪次時，不得提前上報 `completed`，應保持同一 `session` 與 `run` 為 `working`；若可觀測到子任務等待使用者確認，應將 `needs_user` 向上歸併到父級 `session` 並在恢復後切回 `working`，直到所有子工作結束且父級最終彙總完成才上報一次 `completed`。宿主執行在多智能體編排器內時優先接入編排器執行緒生命週期；若僅能接入單輪內層回呼，須如實說明等待非同步子任務的限制。若同一邏輯執行緒在上下文交接、壓縮或模型／帳號切換時更換了新會話識別碼且舊會話未送達結束事件，可在新會話回報時附帶可選的 `--replaces <previous-session>`（若來源也變化則加 `--replaces-source <previous-source>`），讓 Buddy 原子替換舊會話並攔截遲到封包，避免介面出現重複任務。
 
 ## 選擇需要用戶的提醒
 
-`PermissionRequest` 在 Buddy 中統一表示**需要用戶介入**：即使有多個任務，外圈也整圈變黃。它不代答、不授權；恢復執行後還原任務配色，主機任務計數保留。不增加問號、圖示或問題文字。
+`needs_user` 在 Buddy 中統一表示**需要用戶介入**：即使有多個任務，外圈也整圈變黃。它不代答、不授權；恢復執行後還原任務配色，主機任務計數保留。不增加問號、圖示或問題文字。
 
-由安裝 Agent 根據宿主的真實能力選擇可選的提問接入。Codex/Claude 原生 `PermissionRequest` 對應授權提示，不等於全部 AI 提問；現有 Cursor 適配器只確認活動上報，未建立專用授權/提問回調。不要虛構事件名或工具匹配器、讀取對話記錄，或要求工作中的模型每輪記住手工上報。
+由接入 AI 根據宿主的真實能力選擇可選的授權／提問接入；只複製指南不會讓所有 AI 提問自動可觀測。不要虛構事件名或工具匹配器、讀取對話記錄，或要求工作中的模型每輪記住手工上報。
 
 | 方式 | 接入與解除條件 |
 | --- | --- |
-| 原生授權 | 保留真實 `PermissionRequest`；同會話恢復活動或終止事件替換提醒。Buddy 不輸出授權決定。 |
-| 可選阻塞提問 | 驗證真實開始與回答/取消信號，並確認等待時同會話不會產生無關活動。復用同一 provider/session 身分及現有提醒/恢復事件。 |
-| 可選非阻塞提問 | 工具返回只代表問題提交，不代表回答。目前事件型適配器不能在後續活動中獨立保留待答問題。除非 harness 自己聚合待答請求、提供真實回答/取消/失效回調，並串行上報歸一化狀態直到最後一個問題關閉，否則不啟用此映射。 |
+| 原生授權 | 僅將已驗證的宿主授權回調映射為 `needs_user`；同會話恢復活動（`thinking`/`working`）或終止狀態會替換提醒。Buddy 不輸出授權決定。 |
+| 可選阻塞提問 | 驗證真實開始與回答／取消信號，並確認等待時同會話不會產生無關活動。複用同一 `source`/`session` 身分及現有提醒／恢復狀態。 |
+| 可選非阻塞提問 | 工具返回只代表問題提交，不代表回答。除非宿主或適配器自己彙總待答請求、提供真實回答／取消／失效回調，並串行上報狀態直到最後一個問題關閉，否則不啟用此映射。 |
 | 缺少可靠生命週期 | 保留活動上報，明確註明提問提醒未支援或未驗證。 |
-
-## 支援的方式
-
-| 工具 | 接入 | 配置 |
-| --- | --- | --- |
-| Codex 本地編碼會話 | 原生生命週期命令 Hooks | 項目 `.codex/hooks.json`；用戶 `$CODEX_HOME/hooks.json` 或 `~/.codex/hooks.json` |
-| Claude Code，含桌面 Code 中的本地項目 | 原生生命週期命令 Hooks | 項目 `.claude/settings.local.json`；用戶 `~/.claude/settings.json` |
-| DeepSeek 或其他自定義 harness | 生命週期回調調用通用發送器 | 接入真實 harness，不虛構模型專屬設定文件 |
-| 普通 ChatGPT／Claude 桌面聊天 | 不宣稱自動接入 | 需要提供受支援生命週期回調的本地工具 |
-
-既有適配器設定由實際宿主或接入 AI 管理，不再由儲存庫安裝器寫入。Codex 需要宿主審閱/信任及適用的專案信任；應確認實際載入來源並驗證真實回調。參見官方 [Codex Hooks](https://learn.chatgpt.com/docs/hooks) 與 [Claude Code Hooks](https://code.claude.com/docs/en/hooks)。
 
 ## 原始碼相容命令
 
-基於 checkout 的 Codex/Claude 安裝器已退役。新接入使用 App 的完整接入說明，由接入 AI 建立已驗證的生命週期觸發器，透過內建 CLI 投遞。
+基於 checkout 的安裝器與舊平台專用 Hook 發送器均已退役。新接入使用 App 的完整接入說明，由接入 AI 建立已驗證的宿主生命週期觸發器，透過內建 CLI 投遞。
 
 保留原 npm 命令作為唯讀指南入口：
 
@@ -48,47 +56,16 @@
 npm run hooks:install
 ```
 
-此命令只輸出內建接入指南，不安裝、升級、移除或信任任何宿主 Hooks；舊 provider/scope/uninstall 參數不再支援。清理既有設定時，檢查實際宿主設定，私密備份後只移除舊 Buddy 條目，保留其他 Hooks 和後續修改。不要用整份舊備份覆蓋目前設定。設定、宿主載入/信任與真實自動事件必須分別驗證。
-
-## 通用 harness 發送器
-
-以下合成示例展示一個任務的生命週期；真實任務使用獨立、穩定、非敏感的 ID：
-
-```sh
-node services/runtime/bin/agent-hook.mjs deepseek UserPromptSubmit --session example-task-1
-node services/runtime/bin/agent-hook.mjs deepseek PreToolUse --session example-task-1
-node services/runtime/bin/agent-hook.mjs deepseek PostToolUse --session example-task-1
-node services/runtime/bin/agent-hook.mjs deepseek Stop --session example-task-1
-```
-
-發送器也接受 stdin JSON 中的 `hook_event_name` 與 `session_id`，Claude Code 自動使用這種形式。`custom`、`chatgpt`、`claude-desktop` 是自定義適配器可用的命名空間，不代表這些應用有原生支援。實際使用 Codex Hooks 的工具選 `codex`，Claude Code 選 `claude-code`。
-
-| 事件 | 顯示狀態 |
-| --- | --- |
-| `SessionStart`、`Interrupt`、`SessionEnd` | 空閒／取消 |
-| `UserPromptSubmit`、`PostToolUse` | 思考 |
-| `PreToolUse` | 執行 |
-| `PermissionRequest` | 等待用戶 |
-| `Stop` | 短暫完成後轉為空閒 |
-
-Claude 的 `PostToolUseFailure` 回到思考，`StopFailure` 映射為中斷，避免將失敗顯示為成功。不支援的事件由 fail-open 客戶端忽略。帶 Claude `agent_id` 的事件被忽略，本接入報告主會話，不獨立統計子代理或團隊任務；主任務結束也不能證明背景工具已完成。不會推斷任意等待輸入或一個會話內並行工具的數量。
-
-Claude 原生 `Stop` 不在用戶中斷時觸發。取消後仍顯示活動可用**設定 → 重置任務顯示**清除觀察狀態，不會取消真實 AI 任務；下一個事件會重新開始。歷史送達計數保留，重置不代表 Hooks 卸載。
+此命令只輸出內建接入指南，不安裝、升級、移除或信任任何宿主 Hooks；舊 provider/scope/uninstall 參數不再支援。清理既有設定時，檢查實際宿主設定，私密備份後只移除舊 Buddy 條目，保留其他設定和後續修改。不要用整份舊備份覆蓋目前設定。設定、宿主載入／信任與真實自動事件必須分別驗證。
 
 ## 隱私與多任務
 
-只有標準事件、SHA-256 會話標識與時間戳發送到 `http://127.0.0.1:10731/api/codex-event`。新 provider 在哈希前添加命名空間，避免相同會話字符串衝突。舊 Codex 哈希與相容入口不變。提示詞、工具參數、對話和憑據從不轉發或記錄。接收器拒絕瀏覽器來源寫入、限制請求大小，狀態僅保存在記憶體中；發送失敗在有界時間內成功退出，不輸出權限決定。
+只有匿名雜湊身分、遞增 `run`/`seq` 水位與列舉狀態會進入私有本機入口（`127.0.0.1:10731/internal/buddy-activity`）。提示詞、工具參數、對話和憑證從不轉發或記錄。接收器拒絕瀏覽器來源寫入、限制請求大小，狀態僅保存在記憶體中；CLI 發送失敗在有界時間內以機器可讀回執 fail-open 回傳，不輸出任何權限決定。
 
-獨立主會話按等待用戶、執行、思考、完成、空閒的優先級聚合。`agent.activeSessions` 統計活動任務；可加字段 `agent.sessionCounts` 分為 `thinking`、`working`、`attention`。一個任務結束不能清除另一個。活動會話在終止事件或手動重置前保留，15 分鐘無事件後顯示過期警告；`freshActiveSessions`、`staleSessions` 用於診斷。過期不代表空閒，開啟任務亮屏後仍續期，所以長時間安靜任務可保持活動；遺漏結束事件則需手動清除。新事件會刷新會話。斷線或暫停仍由手環本地看門狗釋放。最多保留 128 個會話。自定義接入必須在完成、失敗與取消時發送終止事件。
+獨立主會話按等待用戶、執行、思考、完成、空閒的優先級彙總。`agent.activeSessions` 統計活動任務；可加欄位 `agent.sessionCounts` 分為 `thinking`、`working`、`attention`。一個任務結束不能清除另一個。活動會話在終止狀態、原子交接替換（`--replaces`）或手動重置（**設定 → 重置任務顯示**）前保留，15 分鐘無事件後顯示過期警告；`freshActiveSessions`、`staleSessions` 用於診斷。過期不代表空閒，開啟任務亮屏後仍續期，新事件會刷新會話。斷線或暫停仍由手環本地看門狗釋放。最多保留 128 個會話。自訂適配器必須在完成、失敗與取消時發送終止狀態。
 
 ## 非阻塞觀察
 
-支援背景命令的宿主使用非同步 Hooks。Codex 的 `SessionEnd` 一律同步，因此每個 CLI 發送入口先驗證、去除私密內容，再啟動不繼承管道的獨立發送程序，不等待 HTTP。輸入看門狗為 150ms；發送程序的 HTTP 逾時為 600ms，程序看門狗為 1.2 秒。程序啟動仍有少量開銷。通知採盡力送達，不重試、不輸出權限決定。
+優先使用宿主支援的背景／觀察執行模式，並在宿主有序邊界保持單對話事件順序。內建 CLI 對本機接收設定 300ms 時限，從不等待藍牙、亮屏或手環 ACK。程序啟動和宿主排程仍有開銷，因此需在宿主／適配器邊界約束完整回調耗時，並在必須同步的回調中保留宿主原有的非否決回應。
 
-舊處理器變更需在宿主中審閱，並按要求重新載入。新增回調優先使用內建 CLI；儲存庫不再提供升級或重寫宿主設定的腳本。
-
-事件時間戳在發送入口讀取輸入、啟動背景程序之前產生。接收器忽略較早的事件，同一毫秒內終止事件不會被活動事件覆蓋。宿主獨立排程仍可能導致入口亂序啟動，會話退出也可能取消未啟動的通知，因此這不是保證送達的事件日誌。自訂 harness 應按回調順序將通知加入自己的背景佇列，不在 agent 執行路徑等待 HTTP。
-
-## 既有本機 Cursor Hooks
-
-既有 Cursor 包裝腳本可呼叫 `services/runtime/bin/cursor-hook.mjs`。它將原有六個事件映射到相同的 `custom` 會話命名空間，先去除私密內容再背景發送，即使輸入錯誤或不結束也會輸出有效宿主回應。`beforeSubmitPrompt` 回傳 `continue: true`；`preToolUse` 回傳 `permission: "allow"`，表示 Buddy 自身不阻止操作；其他安全 Hooks 與 Cursor 權限仍由宿主管理。不輸出後續提示詞。Cursor 此處未記錄原生 `async` 欄位，不應直接複製 Codex 設定欄位。本轉接程式用於已設定的本機命令，新接入遵循內建指南。參見 [Cursor 官方 Hooks 文件](https://cursor.com/docs/hooks)。
+終止狀態（`completed`、`cancelled`、`failed`）必須能承受背景回調被取消：未收到 runtime 回傳的 `accepted` 或 `ignored` 回執前，應保留原 `source`/`session`/`run`/`seq` 元組；必要時在會話結束路徑採用有界同步提交或經驗證的宿主交接機制。任何上報失敗都應繼續原任務，不輪詢也不無限重試。

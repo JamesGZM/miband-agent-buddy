@@ -35,6 +35,29 @@ function windowBinding(shape,id) {
     style:'left:'+shape.left+'px;top:'+shape.top+'px;width:'+shape.width+'px;height:'+shape.height+'px;',
     borderStyle:'left:'+(4-shape.left)+'px;top:'+(4-shape.top)+'px;border-color:'+shape.color+';'};
 }
+// Avoid allocating styles or re-laying out hidden scroll clip windows on Vela.
+function patchBorderWindows(target,source) {
+  var allHidden=target.length===source.length,i,j;
+  if(allHidden){
+    for(i=0;i<source.length;i++)if(source[i].visible!==false||target[i].visible!==false){allHidden=false;break;}
+    if(allHidden)return;
+  }
+  for(i=0;i<source.length;i++){
+    var shape=source[i],visible=shape.visible!==false,item=target[i];
+    if(!item||item.id!==shape.id){
+      var found=-1;
+      for(j=i+1;j<target.length;j++)if(target[j].id===shape.id){found=j;break;}
+      if(found>=0){item=target.splice(found,1)[0];target.splice(i,0,item);}
+      else{target.splice(i,0,windowBinding(shape));continue;}
+    }
+    if(!visible){if(item.visible!==false)item.visible=false;continue;}
+    var next=windowBinding(shape);
+    if(item.visible!==true)item.visible=true;
+    if(item.style!==next.style)item.style=next.style;
+    if(item.borderStyle!==next.borderStyle)item.borderStyle=next.borderStyle;
+  }
+  if(target.length>source.length)target.splice(source.length,target.length-source.length);
+}
 function createPageController(deps) {
   var animatePet=deps.animatePet!==false;
   var brightness=deps.brightness, interconnect=deps.interconnect, application=deps.application, storage=deps.storage;
@@ -62,8 +85,8 @@ function createPageController(deps) {
         lastBorderBase=border.base;borderGeneration++;
         patchShapes(page.borderBase,border.base.map(function(shape){return windowBinding(shape,'border:'+borderGeneration+':'+shape.id);}));
       }
-      patchShapes(page.borderBodies,border.bodies.map(function(shape){return windowBinding(shape);}));
-      patchShapes(page.borderTips,border.tips.map(function(shape){return windowBinding(shape);}));
+      patchBorderWindows(page.borderBodies,border.bodies);
+      patchBorderWindows(page.borderTips,border.tips);
       if(page.breathColor!==border.breathColor)page.breathColor=border.breathColor;
     }else if(lastBorderBase){
       lastBorderBase=null;patchShapes(page.borderBase,[]);patchShapes(page.borderBodies,[]);patchShapes(page.borderTips,[]);
@@ -116,6 +139,14 @@ function createPageController(deps) {
   }
   var notifier=null,screenBrightness=null,brightnessWake=null;
   var internal={received:0,keepResult:'pending',errorText:'',gestureCount:0,cpuProgress:0,memoryProgress:0,diskProgress:0};
+  function shutdownControllers(){
+    if(boundsProbe)boundsProbe.close();
+    if(settingsController)settingsController.close();
+    if(notifier)notifier.close();
+    if(screenBrightness)screenBrightness.close();
+    if(channelLifecycle)channelLifecycle.close();
+    channelLifecycle=null;
+  }
   return {
     private: {
       pageIndex: 0,
@@ -181,10 +212,10 @@ function createPageController(deps) {
     onRefresh(){if(!alive||exiting)return;if(lifecycle)lifecycle.refresh(pageId);this.tick();},
     onHide(){if(lifecycle)lifecycle.hide(pageId);this.releaseKeep();},
     onBackPress(){this.releaseKeep();return false;},
-    onDestroy(){if(!alive)return;alive=false;lastGlyph=null;lastBorderBase=null;baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(boundsProbe)boundsProbe.close();if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();if(settingsController)settingsController.close();if(notifier)notifier.close();if(screenBrightness)screenBrightness.close();if(channelLifecycle)channelLifecycle.close();channelLifecycle=null;if(channel)channel.onmessage=null;channel=null;},
+    onDestroy(){if(!alive)return;alive=false;lastGlyph=null;lastBorderBase=null;baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();shutdownControllers();if(channel)channel.onmessage=null;channel=null;},
     exitApp(){
       if(exiting)return;
-      exiting=true;this.releaseKeep();
+      exiting=true;this.releaseKeep();shutdownControllers();
       try{application.terminate();}catch(error){exiting=false;internal.errorText='Exit unavailable';}
     },
     togglePage(){
@@ -282,7 +313,10 @@ function createPageController(deps) {
       }
       if(delay){
         // Rendering is part of the frame budget, including multi-color rings.
-        delay=Math.max(1,delay-Math.max(0,clock()-now));
+        // Keep a bounded yield floor so an over-budget frame cannot spin at 1 ms
+        // and starve Vela interconnect, input, GC or the firmware watchdog.
+        var floor=Math.min(delay,16);
+        delay=Math.max(floor,delay-Math.max(0,clock()-now));
         var self=this;timer=schedule(function(){timer=null;if(alive&&visible&&!exiting)self.tick();},delay);
       }
     }

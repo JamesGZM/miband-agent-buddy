@@ -4,6 +4,21 @@
 
 Notable changes are documented here. Desktop and Buddy versions are maintained independently.
 
+## [0.7.11] - 2026-12-08
+
+### Improved
+
+- Consolidate the runtime core into a single pure coordinator (`services/runtime/src/core/runtime.mjs`) and retire the legacy per-host hook senders (`mac/codex-hook.mjs`, `agent-hook.mjs`, `cursor-hook.mjs`, `codex-hook.mjs`, `deliver-hook.mjs`) and `/api/codex-event` route in favor of the single universal `--buddy-cli` contract.
+- Add optional `--replaces` and `--replaces-source` flags on `--buddy-cli report` so context handoff, compaction or provider fallback atomically retires the superseded session without completion vibration and ignores delayed packets from the old session.
+- Clarify multi-agent orchestration rules in the bundled integration guide: prefer orchestrator-level thread lifecycle callbacks when available, suppress premature `completed` reports while a parent turn waits for live subagents/children (`waiting_for_children`), and roll observable child `needs_user` states up onto the parent session.
+- Buddy **0.5.22 / code 45** preserves the approved visual design while enabling production JS minification (`pages/index/index.js` reduced from ~227 KB to ~52 KB) and PNG8 launcher-icon compression (`common/icon.png` reduced from ~31 KB to ~14 KB), removes the production `boundsProbe` native IPC probe, skips redundant CSS string writes on hidden loading clip windows, enforces a 16 ms minimum frame-yield floor, and closes channel/sub-controllers cleanly on exit.
+- Extend the pre-install Buddy exit settle grace from 600 ms to 2000 ms (3000 ms fallback) and add 6-second command timeouts around native `send_message` and `launch` calls to prevent unbounded transport stalls.
+
+### Verification limits
+
+- Local checks passed with 407 Node tests, architecture boundaries (143 source files), 46 desktop Rust tests, 18 transport Rust tests and patched SAR tests. Local device testing confirmed single-attempt RPK reinstallation without reboot and live cross-source `--replaces` handoff; sustained multi-day band endurance and every host's automatic callbacks remain unverified.
+- Mac packages remain ad-hoc signed and not Apple-notarized. Windows installers remain unsigned and experimental; Windows Bluetooth/SPP has not been tested on real Windows hardware.
+
 ## Documentation update (2026-11-18)
 
 - Updated the AI setup instructions and macOS screenshots, and documented reports of band disconnections and occasional freezes followed by a restart.

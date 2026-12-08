@@ -22,7 +22,7 @@ test('pause discards wake and pending data; resume does not replay old events', 
   const h = runtimeHarness(); t.after(() => h.runtime.stop());
   await h.connect();
   await h.runtime.dispatch({op: 'pause', value: true});
-  h.hook('UserPromptSubmit');
+  h.activity('thinking');
   await h.clock.advance(20000);
   assert.deepEqual(h.calls.filter(c => c.id !== 'battery-poll').map(c => c.op), ['buddy_status']);
   await h.runtime.dispatch({op: 'pause', value: false});

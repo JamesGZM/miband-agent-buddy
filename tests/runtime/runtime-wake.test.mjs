@@ -21,7 +21,7 @@ for (const responds of [true, false]) test(`sleeping Buddy: launch ${responds ? 
   await h.clock.advance(45000);
   assert.ok(h.states.some(s => s.connection === 'standby'));
   assert.ok(h.calls.some(c => c.op === 'ping'));
-  h.hook('UserPromptSubmit');
+  h.activity('thinking');
   await h.clock.advance(20000);
   assert.ok(h.states.some(s => s.wake?.status === 'awaiting_ack'));
   assert.equal(h.states.some(s => s.wake?.status === 'confirmed'), responds);

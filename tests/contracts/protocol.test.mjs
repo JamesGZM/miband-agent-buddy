@@ -121,18 +121,8 @@ test('frontend bridge retains Tauri command names and argument shape', async () 
   assert.deepEqual(calls,[['get_state'],['open_login',{region:'sg'}],['finish_login',{region:'cn'}],['action',{operation:'pause',value:true}]]);
 });
 test('core, executable modules and compatibility entries import without opening ports or children', async () => {
-  const modules = ['services/runtime/src/core/runtime.mjs','services/runtime/bin/buddy-runtime.mjs','services/runtime/bin/codex-hook.mjs','services/runtime/bin/agent-hook.mjs','services/runtime/bin/cursor-hook.mjs','services/runtime/bin/deliver-hook.mjs','mac/buddy-runtime.mjs','mac/codex-hook.mjs'];
+  const modules = ['services/runtime/src/core/runtime.mjs','services/runtime/bin/buddy-runtime.mjs','services/runtime/bin/buddy-cli.mjs','mac/buddy-runtime.mjs'];
   await promisify(execFile)(process.execPath,['--input-type=module','-e',`await Promise.all(${JSON.stringify(modules)}.map(p=>import('./'+p)));`],{timeout:5000});
-});
-test('legacy hook executable fails open for invalid input', async () => {
-  const {spawn} = await import('node:child_process');
-  const {once} = await import('node:events');
-  const child = spawn(process.execPath,['mac/codex-hook.mjs','UserPromptSubmit'],{stdio:['pipe','pipe','pipe']});
-  const done = once(child,'close'); let stdout='',stderr='';
-  child.stdout.on('data',b=>stdout+=b); child.stderr.on('data',b=>stderr+=b);
-  child.stdin.end('{}');
-  const [code] = await done;
-  assert.equal(code,0); assert.equal(stdout,''); assert.equal(stderr,'');
 });
 test('frame-rate setting rejects malformed IPC and snapshot values while retaining legacy v1',()=>{
  for(const buddyFps of [9,31,10.5,'20',null,{},true]){

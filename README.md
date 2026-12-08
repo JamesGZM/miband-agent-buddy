@@ -71,7 +71,7 @@ Tap the band screen to switch between Buddy and resource usage. Long-press to ex
 
 In **Settings**, **Keep awake during tasks** is off by default. When enabled, the idle countdown starts after all tasks finish. **Power saving** is also off by default. Manage Buddy installation and updates in **Band**; check app updates using the version control in **Settings → About**.
 
-In **Settings → Task notifications**, **Task completion vibration** is off by default. Enable it for one vibration per completed AI task, including concurrent tasks that finish separately. Choose **Short** (default) or **Long**; the band system controls duration. It requires Buddy with vibration support and a host that sends real completion Hooks; tool completion, cancellation and approval requests do not trigger it. Settings separate appearance, startup/sync, band display, task notifications and about information.
+In **Settings → Task notifications**, **Task completion vibration** is off by default. Enable it for one vibration per completed AI task, including concurrent tasks that finish separately. Choose **Short** (default) or **Long**; the band system controls duration. It requires Buddy with vibration support and a host that sends real completion reports; tool completion, cancellation and approval requests do not trigger it. Settings separate appearance, startup/sync, band display, task notifications and about information.
 
 ## The desktop app
 
@@ -120,7 +120,7 @@ The triggers are still unknown. See [testing and limitations](docs/en/testing.md
 
 ## Release notes
 
-Desktop **0.7.10** and Buddy **0.5.21** improve recovery after a missed acknowledgement and retain the first connection error for diagnosis. [Full changelog](CHANGELOG.md).
+Desktop **0.7.11** and Buddy **0.5.22** consolidate universal `--buddy-cli` reporting with atomic `--replaces` handoff, add bounded transport timeouts and safer RPK reinstall teardown, and shrink the band bundle while preserving its visual design. [Full changelog](CHANGELOG.md).
 
 ## Privacy
 

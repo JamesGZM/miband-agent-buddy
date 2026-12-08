@@ -24,13 +24,12 @@ function harness({supported = true, ringSupported = false, activityKeepAwake = t
       await h.connect();
       if (activityKeepAwake) await h.runtime.dispatch({op: 'configure', settings: {activityKeepAwake: true}});
     },
-    hook(event, session = 'a') {h.runtime.acceptHook({event, session: session.repeat(64), at: h.clock.now()});},
     snapshots: () => h.calls.filter(c => c.op === 'snapshot').map(c => c.payload)};
 }
 
 for(const [maximum,expected] of [[120000,120000],[60000,60000],[600000,120000],[undefined,15000],[999,15000]])test(`active lease negotiates ${maximum} without breaking older Buddy`,async t=>{
  const h=harness({activityHoldMax:maximum});t.after(()=>h.runtime.stop());
- await h.connect();await h.clock.advance(7000);h.hook('UserPromptSubmit');await h.clock.advance(4000);
+ await h.connect();await h.clock.advance(7000);h.activity('thinking');await h.clock.advance(4000);
  assert.equal(h.snapshots().at(-1).activityHoldMs,expected);
 });
 
@@ -41,20 +40,20 @@ test('failed resource sampling cannot stop task display renewal or terminal even
     return {cpu:42};
   }}); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
-  h.hook('PreToolUse'); await h.clock.advance(4000);
+  h.activity('working'); await h.clock.advance(4000);
   failing = true;
   await h.clock.advance(60000);
   assert.equal(h.display.display().active, true);
   assert.equal(h.brightness.includes(false), false);
   assert.equal(h.snapshots().at(-1).cpu, -1);
-  h.hook('Interrupt'); await h.clock.advance(2000);
+  h.activity('cancelled'); await h.clock.advance(2000);
   assert.equal(h.display.display().active, false);
 });
 
 test('transport reconnect restores opted-in active display exactly once without a new Hook', async t => {
   const h=harness();t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(7000);
-  h.hook('PreToolUse');await h.clock.advance(4000);
+  h.activity('working');await h.clock.advance(4000);
   const launches=h.calls.filter(c=>c.op==='launch_buddy').length;
   h.children.at(-1).handlers.onClose();await h.clock.advance(2000);
   const child=h.children.at(-1);child.event({event:'authenticated'});
@@ -70,12 +69,12 @@ test('reconnect does not reopen Buddy when idle, paused, disabled, or task ended
   for(const mode of ['idle','paused','disabled','ended']) {
     const h=harness({activityKeepAwake:mode!=='disabled'});t.after(()=>h.runtime.stop());
     await h.connect();await h.clock.advance(7000);
-    if(mode!=='idle')h.hook('PreToolUse');
-    await h.clock.advance(4000);
+    if(mode!=='idle')h.activity('working');
+    await h.clock.advance(14000);
     if(mode==='paused')await h.runtime.dispatch({op:'pause',value:true});
     const launches=h.calls.filter(c=>c.op==='launch_buddy').length;
     h.children.at(-1).handlers.onClose();
-    if(mode==='ended')h.hook('Interrupt');
+    if(mode==='ended')h.activity('cancelled');
     await h.clock.advance(2000);h.children.at(-1).event({event:'authenticated'});
     await h.clock.advance(60000);
     assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launches,mode);
@@ -85,11 +84,11 @@ test('reconnect does not reopen Buddy when idle, paused, disabled, or task ended
 test('cancelling after reconnect authentication discards an unsent recovery wake', async t => {
   const h=harness();t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(7000);
-  h.hook('PreToolUse');await h.clock.advance(4000);
+  h.activity('working');await h.clock.advance(4000);
   const launches=h.calls.filter(c=>c.op==='launch_buddy').length;
   h.children.at(-1).handlers.onClose();await h.clock.advance(2000);
   h.children.at(-1).event({event:'authenticated'});
-  h.hook('Interrupt');await h.clock.advance(60000);
+  h.activity('cancelled');await h.clock.advance(60000);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launches);
 });
 
@@ -100,7 +99,7 @@ test('hung sampling is bounded, never overlaps, and late samples cannot revive s
     return hung ? new Promise(resolve => {resolveSample=resolve;}) : Promise.resolve({cpu:42});
   }}); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
-  h.hook('PreToolUse'); await h.clock.advance(4000);
+  h.activity('working'); await h.clock.advance(4000);
   hung = true;
   // The sampler remains pending while delivery ticks continue.
   const advancing = h.clock.advance(2000);
@@ -111,7 +110,7 @@ test('hung sampling is bounded, never overlaps, and late samples cannot revive s
   assert.equal(h.snapshots().at(-1).cpu, -1);
   await h.clock.advance(60000);
   assert.equal(calls, started);
-  h.hook('Interrupt'); await h.clock.advance(4000);
+  h.activity('cancelled'); await h.clock.advance(4000);
   assert.equal(h.display.display().active, false);
   await h.runtime.stop();
   const count=h.snapshots().length;
@@ -125,7 +124,7 @@ test('activity keep-awake defaults off and active tasks still use bounded event 
   await h.connect(); await h.clock.advance(7000);
   assert.equal(h.states.at(-1).settings.activityKeepAwake, false);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 5000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(20000);
+  h.activity('thinking'); await h.clock.advance(20000);
   assert.equal(h.states.at(-1).agent.activeSessions, 1);
   assert.equal(h.snapshots().at(-1).mode, 'thinking');
   assert.deepEqual(h.snapshots().at(-1).sessionCounts, {thinking: 1, working: 0, attention: 0});
@@ -139,7 +138,7 @@ test('switching keep-awake on and off applies without ending the active task', a
   const h = harness({activityKeepAwake: false}); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 5000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(20000);
+  h.activity('thinking'); await h.clock.advance(20000);
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   await h.runtime.dispatch({op: 'configure', settings: {activityKeepAwake: true}});
   await h.clock.advance(2000);
@@ -170,8 +169,9 @@ test('enabling task keep-awake wakes a sleeping Buddy immediately and only once'
     }
   }}); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
+  h.activity('thinking'); await h.clock.advance(12000);
   awake = false;
-  h.hook('PreToolUse'); await h.clock.advance(12000);
+  h.activity('working'); await h.clock.advance(12000);
   assert.equal(h.state.connection, 'standby');
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
@@ -189,7 +189,7 @@ test('paused keep-awake changes wait for one resume wake, while idle enabling st
   const h = harness({activityKeepAwake:false}); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
   await h.runtime.dispatch({op:'pause',value:true});
-  h.hook('PreToolUse');
+  h.activity('working');
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
   await h.clock.advance(20000);
@@ -213,7 +213,7 @@ test('restoring disabled sync before startup connection never launches or sends 
   await h.runtime.dispatch({op:'pause',value:true});
   await h.runtime.dispatch({op:'connect',address:'fixture',key:'0'.repeat(32),settings:{activityKeepAwake:true}});
   h.children[0].event({event:'authenticated'});
-  h.hook('PreToolUse'); await h.clock.advance(60000);
+  h.activity('working'); await h.clock.advance(60000);
   assert.equal(h.states.at(-1).paused, true);
   assert.equal(h.calls.filter(c => ['launch_buddy','snapshot'].includes(c.op)).length, 0);
   await h.runtime.dispatch({op:'pause',value:false}); await h.clock.advance(5000);
@@ -225,7 +225,7 @@ test('active work stays held beyond the saved idle time with one brightness requ
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(5000);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 5000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(65000);
+  h.activity('thinking'); await h.clock.advance(65000);
   assert.equal(h.display.display().active, true);
   assert.ok(h.display.display().remainingMs > 0);
   assert.equal(h.brightness.includes(false), false);
@@ -237,8 +237,8 @@ test('active work stays held beyond the saved idle time with one brightness requ
 test('one completed session cannot release the other active task or replace its mode', async t => {
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(5000);
-  h.hook('UserPromptSubmit', 'a'); h.hook('PreToolUse', 'b'); await h.clock.advance(20000);
-  h.hook('Stop', 'a'); await h.clock.advance(12000);
+  h.activity('thinking', 'a'); h.activity('working', 'b'); await h.clock.advance(20000);
+  h.activity('completed', 'a'); await h.clock.advance(12000);
   const later = h.snapshots().slice(-4);
   assert.ok(later.every(p => p.mode === 'working' && p.activityHoldMs === 15000));
   assert.deepEqual(later.at(-1).sessionCounts, {thinking: 0, working: 1, attention: 0});
@@ -249,8 +249,8 @@ test('the last task ending starts saved idle grace once, despite continuing metr
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(5000);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 60000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(20000);
-  h.hook('Interrupt'); await h.clock.advance(2000);
+  h.activity('thinking'); await h.clock.advance(20000);
+  h.activity('cancelled'); await h.clock.advance(2000);
   assert.equal(h.display.display().active, false);
   const remaining = h.display.display().remainingMs;
   assert.ok(remaining > 58000 && remaining <= 60000);
@@ -265,7 +265,7 @@ test('pause and disconnect stop renewing the active display within its local wat
   for (const command of [{op: 'pause', value: true}, {op: 'disconnect'}]) {
     const h = harness(); t.after(() => h.runtime.stop());
     await h.connect(); await h.clock.advance(5000);
-    h.hook('UserPromptSubmit'); await h.clock.advance(10000);
+    h.activity('thinking'); await h.clock.advance(10000);
     assert.equal(h.display.display().active, true);
     await h.runtime.dispatch(command); await h.clock.advance(15000);
     assert.equal(h.display.display().remainingMs, 0);
@@ -276,7 +276,7 @@ test('pause and disconnect stop renewing the active display within its local wat
 test('legacy bands receive no activity fields and each new connection renegotiates support', async t => {
   const legacy = harness({supported: false}); t.after(() => legacy.runtime.stop());
   await legacy.connect(); await legacy.clock.advance(5000);
-  legacy.hook('UserPromptSubmit'); await legacy.clock.advance(30000);
+  legacy.activity('thinking'); await legacy.clock.advance(30000);
   assert.ok(legacy.snapshots().every(p => !Object.hasOwn(p, 'activityHoldMs') && !Object.hasOwn(p, 'idleHoldMs')));
   assert.equal(legacy.display.display().active, false);
 
@@ -293,24 +293,24 @@ test('Mac compiles multi-AI status into display colors only after capability dis
  const h=harness({ringSupported:true});t.after(()=>h.runtime.stop());
  await h.connect();await h.clock.advance(7000);
  assert.equal(h.snapshots()[0].activityRing,undefined);
- h.hook('PreToolUse','a');h.hook('UserPromptSubmit','b');await h.clock.advance(4000);
+ h.activity('working','a');h.activity('thinking','b');await h.clock.advance(4000);
  let latest=h.snapshots().at(-1);
  assert.equal(latest.mode,'working');assert.deepEqual(latest.activityRing,['#728BFF','#65D9BC']);
  assert.equal(latest.sessionCounts,undefined,'new bands do not receive aggregation inputs');
- h.hook('PermissionRequest','b');await h.clock.advance(4000);
+ h.activity('needs_user','b');await h.clock.advance(4000);
  latest=h.snapshots().at(-1);assert.equal(latest.mode,'attention');assert.deepEqual(latest.activityRing,['#FFBD64']);
  await h.runtime.dispatch({op:'configure',settings:{buddyTheme:'claude',revision:1}});await h.clock.advance(4000);
  assert.deepEqual(h.snapshots().at(-1).activityRing,['#FFBD64']);
- h.hook('PostToolUse','b');await h.clock.advance(4000);
+ h.activity('thinking','b');await h.clock.advance(4000);
  assert.equal(h.snapshots().at(-1).mode,'working');
  assert.deepEqual(h.snapshots().at(-1).activityRing,['#EBA270','#79CFC3']);
- h.hook('PermissionRequest','b');await h.clock.advance(4000);
- h.hook('Stop','a');await h.clock.advance(4000);assert.deepEqual(h.snapshots().at(-1).activityRing,['#FFBD64']);
+ h.activity('needs_user','b');await h.clock.advance(4000);
+ h.activity('completed','a');await h.clock.advance(4000);assert.deepEqual(h.snapshots().at(-1).activityRing,['#FFBD64']);
  await h.runtime.dispatch({op:'reset_activity'});await h.clock.advance(4000);
  assert.equal(h.snapshots().at(-1).activityRing.length,1);
  await h.connect();await h.clock.advance(7000);
  const legacy=harness({ringSupported:false});t.after(()=>legacy.runtime.stop());await legacy.connect();await legacy.clock.advance(7000);
- legacy.hook('PreToolUse');await legacy.clock.advance(4000);
+ legacy.activity('working');await legacy.clock.advance(4000);
  assert.equal(legacy.snapshots().at(-1).activityRing,undefined);assert.deepEqual(legacy.snapshots().at(-1).sessionCounts,{thinking:0,working:1,attention:0});
 });
 
@@ -318,7 +318,7 @@ test('eight-hour task without new Hooks stays held without periodic launches unt
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 60000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(20000);
+  h.activity('thinking'); await h.clock.advance(20000);
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   await h.clock.advance(8 * 60 * 60 * 1000);
   const snapshot = h.snapshots().at(-1), activity = h.states.at(-1).agent;
@@ -341,16 +341,16 @@ test('eight-hour task without new Hooks stays held without periodic launches unt
 test('ending fresh work leaves another stale active task held until that task ends', async t => {
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
-  h.hook('PermissionRequest', 'a'); await h.clock.advance(15 * 60 * 1000 + 16000);
-  h.hook('UserPromptSubmit', 'b'); await h.clock.advance(6000);
+  h.activity('needs_user', 'a'); await h.clock.advance(15 * 60 * 1000 + 16000);
+  h.activity('thinking', 'b'); await h.clock.advance(6000);
   assert.equal(h.states.at(-1).agent.staleSessions, 1);
   assert.equal(h.states.at(-1).agent.freshActiveSessions, 1);
   assert.equal(h.snapshots().at(-1).activityHoldMs, 15000);
   assert.equal(h.display.display().active, true);
-  h.hook('Interrupt', 'b'); await h.clock.advance(18000);
+  h.activity('cancelled', 'b'); await h.clock.advance(18000);
   assert.equal(h.snapshots().at(-1).activityHoldMs, 15000);
   assert.equal(h.display.display().active, true);
-  h.hook('Interrupt', 'a'); await h.clock.advance(2000);
+  h.activity('cancelled', 'a'); await h.clock.advance(2000);
   assert.equal(h.snapshots().at(-1).activityHoldMs, 0);
   assert.equal(h.display.display().active, false);
   await h.clock.advance(20000); assert.equal(h.display.display().remainingMs, 0);
@@ -360,7 +360,7 @@ test('reset clears activities and queued event wakes without launching or erasin
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(7000);
   await h.runtime.dispatch({op: 'configure', settings: {wakeHoldMs: 60000}});
-  h.hook('UserPromptSubmit'); await h.clock.advance(2000);
+  h.activity('thinking'); await h.clock.advance(2000);
   assert.equal(h.display.display().active, true);
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   const before = h.states.at(-1).agent;
@@ -379,7 +379,7 @@ test('reset clears activities and queued event wakes without launching or erasin
 test('reset cancels an in-flight event wake but preserves an explicit user wake', async t => {
   const h = harness(); t.after(() => h.runtime.stop());
   await h.connect(); await h.clock.advance(20000);
-  h.hook('UserPromptSubmit'); await h.clock.advance(2000);
+  h.activity('thinking'); await h.clock.advance(2000);
   const launches = h.calls.filter(c => c.op === 'launch_buddy').length;
   await h.runtime.dispatch({op: 'reset_activity'}); await h.clock.advance(5000);
   assert.equal(h.states.at(-1).wake.status, 'cancelled');

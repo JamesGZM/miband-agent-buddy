@@ -122,7 +122,7 @@ Do not commit build products, dependencies, credentials, editor caches, local ba
 
 ## AI integrations and releases
 
-The [Hooks guide](hooks.md) documents supported events, setup, verification and removal. Hook installation is an explicit action separate from building or testing the app; use a disposable project when testing installer behavior.
+The [AI integration guide](hooks.md) documents the universal `--buddy-cli` contract, context handoff, verification and removal. Integration setup is separate from building or testing the app.
 
 Ordinary branch and pull-request CI runs source checks without producing release packages. Version-tagged releases build both Mac and both Windows architectures, and publish all artifacts only after all four succeed. Follow the [release process](../open-source/RELEASING.md) for versioning, source archives, licenses and publication.
 

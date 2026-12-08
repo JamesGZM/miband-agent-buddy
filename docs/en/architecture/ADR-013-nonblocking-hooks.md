@@ -2,7 +2,7 @@
 
 **English** · [简体中文](../../zh-CN/architecture/ADR-013-nonblocking-hooks.md) · [繁體中文](../../zh-TW/architecture/ADR-013-nonblocking-hooks.md)
 
-Historical decision: source-installation and skill distribution are superseded by [ADR-016](ADR-016-bundled-integration.md). The old installer scripts are removed; the npm command now prints the offline guide. The event-contract and privacy decisions below remain relevant.
+Historical decision: source installation, detached per-host hook senders and `/api/codex-event` are superseded by [ADR-016](ADR-016-bundled-integration.md). The old installer scripts and legacy hook senders have been removed; `npm run hooks:install` now prints the bundled guide. The nonblocking observation and privacy principles below remain relevant.
 
 ## Problem
 

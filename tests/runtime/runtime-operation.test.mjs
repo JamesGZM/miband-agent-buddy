@@ -46,7 +46,7 @@ test('theme change on a sleeping band launches Buddy at once and settles after t
   const h = await asleep(band);
   t.after(() => h.runtime.stop());
   // Codex just woke the band; a user action must not wait for the global cooldown.
-  h.hook('UserPromptSubmit');
+  h.activity('thinking');
   await h.clock.advance(2000);
   band.launches.length = 0;
   await h.runtime.dispatch({op: 'configure', settings: {buddyTheme: 'claude', revision: 3}, request: 'op-1'});
@@ -277,7 +277,7 @@ test('unsupported band settings remain saved but report an unsupported operation
 
 test('resetting activities while paused wakes once, clears tasks and remains paused', async t => {
   const band = sleepingBand({capabilities:modernCapabilities}); const h = await asleep(band); t.after(() => h.runtime.stop());
-  h.hook('UserPromptSubmit');
+  h.activity('thinking');
   await h.runtime.dispatch({op:'pause',value:true});
   const launches = band.launches.length;
   await h.runtime.dispatch({op:'reset_activity',request:'op-reset'});

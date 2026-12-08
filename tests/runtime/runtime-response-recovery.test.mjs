@@ -16,7 +16,7 @@ async function setup({keep=true,active=true,visible=1,probe=true,recover=true,de
     }));
   }});
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:keep}});
-  await h.connect();if(active)h.hook('UserPromptSubmit');await h.clock.advance(20000);
+  await h.connect();if(active)h.activity('thinking');await h.clock.advance(20000);
   return {...h,get state(){return h.state;},silence(){responding=false;},resume(){responding=true;},launches:()=>launches};
 }
 
@@ -55,7 +55,7 @@ test('a normal ACK cancels recovery queued behind the launch cooldown',async t=>
 
 for(const action of ['stop','disable','disconnect','manual','reset','install'])test(`queued response recovery yields to ${action}`,async t=>{
   const h=await setup({timings:{cooldown:60000}});t.after(()=>h.runtime.stop());h.silence();await h.clock.advance(18000);
-  if(action==='stop')h.hook('Stop');
+  if(action==='stop')h.activity('completed');
   if(action==='disable')await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:false}});
   if(action==='disconnect')await h.runtime.dispatch({op:'disconnect'});
   if(action==='manual')await h.runtime.dispatch({op:'wake',request:'fixture-manual'});
@@ -80,7 +80,7 @@ for(const action of ['stop','disable','pause','reset'])test(`an in-flight recove
   const h=await setup({deferLaunch:true});t.after(()=>h.runtime.stop());h.silence();await h.clock.advance(18000);
   assert.equal(h.state.wake.reason,'activity_unresponsive');assert.equal(h.state.wake.status,'sending');
   const id=h.calls.filter(c=>c.op==='launch_buddy').at(-1).id;
-  if(action==='stop')h.hook('Stop');
+  if(action==='stop')h.activity('completed');
   if(action==='disable')await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:false}});
   if(action==='pause')await h.runtime.dispatch({op:'pause',value:true});
   if(action==='reset')await h.runtime.dispatch({op:'reset_activity'});

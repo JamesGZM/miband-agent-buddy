@@ -19,7 +19,7 @@ async function setup({maximum=120000,respond=true,visible=1}={}) {
     }
   }});
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
-  await h.connect();h.hook('UserPromptSubmit');await h.clock.advance(14000);
+  await h.connect();h.activity('thinking');await h.clock.advance(14000);
   assert.equal(h.state.connection,'connected');
   return {...h,get state(){return h.state;},newSnapshots:()=>newSnapshots,
     async reconnect(){h.children[0].kill();await h.clock.advance(2000);h.children.at(-1).event({event:'authenticated'});},
@@ -60,7 +60,7 @@ test('a fresh hidden-page receipt cancels fallback instead of reopening a user-h
 for(const action of ['stop','disable','pause','reset','disconnect','install','manual'])test(`pending bridge fallback yields to ${action}`,async t=>{
   const h=await setup({respond:false});t.after(()=>h.runtime.stop());await h.reconnect();
   const from=h.states.length;
-  if(action==='stop')h.hook('Stop');
+  if(action==='stop')h.activity('completed');
   else if(action==='disable')await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:false}});
   else if(action==='pause')await h.runtime.dispatch({op:'pause',value:true});
   else if(action==='reset')await h.runtime.dispatch({op:'reset_activity'});

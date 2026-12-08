@@ -9,11 +9,13 @@ export async function runBuddyCli(args, {submit = submitActivity} = {}) {
   }
   if (args.length === 1 && args[0] === 'status') return {value: await submit({operation: 'status'})};
   try {
-    if (args[0] !== 'report' || args.length !== 11) throw Error('Invalid arguments');
+    if (args[0] !== 'report' || args.length < 11 || args.length > 15 || args.length % 2 !== 1) throw Error('Invalid arguments');
+    const flagMap = {source: 'source', session: 'session', run: 'run', seq: 'seq', state: 'state', replaces: 'replaces', 'replaces-source': 'replacesSource'};
     const activity = {};
     for (let i = 1; i < args.length; i += 2) {
-      const key = args[i].slice(2);
-      if (!['source', 'session', 'run', 'seq', 'state'].includes(key) || !args[i].startsWith('--') || key in activity) throw Error('Invalid arguments');
+      const flag = args[i].startsWith('--') ? args[i].slice(2) : '';
+      const key = flagMap[flag];
+      if (!key || key in activity) throw Error('Invalid arguments');
       activity[key] = ['run', 'seq'].includes(key) && /^[1-9][0-9]*$/.test(args[i + 1]) ? Number(args[i + 1]) : args[i + 1];
     }
     return {value: await submit({operation: 'report', activity: validateActivity(activity)})};

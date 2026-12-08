@@ -27,7 +27,7 @@ export function checkSource(file, source) {
   if (file.endsWith('/services.rs') && /\btauri::/.test(source)) report('application services depend on Tauri');
   if (file.startsWith('tests/') && /readFile/.test(source) && /\.(?:replace|replaceAll)\s*\(/.test(source)) report('tests must not rewrite production source');
   if (!file.startsWith('tests/') && /["'`](?:[^"'`\n]*\/)?(?:quickapp|tools|experiments|plugin|\.legacy)\//.test(source)) report('references a retired source directory');
-  if (!file.startsWith('tests/') && /mac\/(?!buddy-runtime\.mjs|codex-hook\.mjs)[\w-]+\.mjs/.test(source)) report('references a retired Mac module');
+  if (!file.startsWith('tests/') && /mac\/(?!buddy-runtime\.mjs)[\w-]+\.mjs/.test(source)) report('references a retired Mac module');
   return errors;
 }
 

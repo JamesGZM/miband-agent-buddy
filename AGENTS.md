@@ -32,12 +32,12 @@ Read [architecture](docs/en/architecture/README.md) and [development](docs/en/de
 - Propose exact commands and their purpose before running them. Run the fastest relevant check first.
 - Add/update behavior tests. Run `npm test` and `npm run check:architecture`; run affected Rust tests/builds as documented.
 - Architecture changes require a short ADR: problem, decision, alternatives, compatibility and evidence. Keep one canonical current architecture document; historical links redirect to it.
-- Preserve both compatibility entrypoints, existing npm commands, private data paths and wire contracts unless the user explicitly approves a migration.
+- Preserve the `mac/buddy-runtime.mjs` compatibility entrypoint, existing npm commands, private data paths and wire contracts unless the user explicitly approves a migration.
 - Report changed files, validation results and unverified conditions. Compilation/ACK does not prove physical screen behavior.
 
 ## Privacy and local-only material
 
 - Never log/store secrets, raw prompts, tool arguments, transcripts or device keys in source/fixtures/diagnostics. Use synthetic fixture data.
-- No new cloud calls, analytics or telemetry without explicit user instruction. Preserve the existing official account flow and loopback Hook endpoint.
+- No new cloud calls, analytics or telemetry without explicit user instruction. Preserve the existing official account flow and loopback activity endpoint.
 - `.agent`, `.legacy`, `.cursor`, `.codegraph`, credentials, generated assets and build outputs are local-only. Do not commit or delete user-local material as cleanup.
 - No UI redesign, stack migration, publication or unrelated behavior changes as part of structural work.

@@ -2,7 +2,7 @@
 
 桌面建置共用 `scripts/runtime_resources.py`，只封裝 runtime bin/src 與共享 protocol/presentation 中的 JavaScript 模組、最小 ESM/CommonJS 套件資訊和目前離線接入指南，不包含開發 npm scripts、測試 fixtures 或額外 Markdown。指南仍供 CLI guide/help 使用，並內嵌於 App 介面；授權／來源資料另行完整封裝，包括上游 README 聲明。
 
-新 AI 接入使用已驗證的宿主 Hooks／回調 → 內建 `--buddy-cli` → 既有 runtime。通用指令附完整接入說明和應用身分，不附安裝路徑，由接入 AI 選擇已驗證的宿主機制。不要求額外環境，不新增對外 API。匿名身分與遞增輪次、順序支援有界並行接收，本機回執不等待裝置。舊 Hooks 保留且不自動遷移。見 [ADR-016](ADR-016-bundled-integration.md)。
+所有 AI 接入均使用已驗證的宿主回調 → 內建 `--buddy-cli` → 既有 runtime。通用指令附完整接入說明和應用身分，不附安裝路徑，由接入 AI 選擇已驗證的宿主機制。不要求額外環境，不新增對外 API。匿名身分、遞增輪次／順序與可選的 `--replaces` / `--replaces-source` 上下文交接替換支援有界並行接收，本機回執不等待裝置。舊的平台專用 Hook 發送器和 `/api/codex-event` 均已退役。見 [ADR-016](ADR-016-bundled-integration.md)。
 
 [English](../../en/architecture/README.md) · [简体中文](../../zh-CN/architecture/README.md) · **繁體中文**
 
@@ -22,7 +22,7 @@ AI Hooks → 回環 HTTP → Node 執行時核心 → 傳輸適配器
 | 組件 | 職責 | 邊界 |
 | --- | --- | --- |
 | Desktop | 官方登錄視窗、設定、設備選擇、選單列與視窗生命週期 | 類型化應用操作；UI 返回值無憑據 |
-| Runtime core | 連線意圖、重試、快照、安裝與喚醒協調 | 注入時鐘、調度器、採樣、傳輸與 ID |
+| Runtime core | 連線意圖、重試、快照、活動追蹤、安裝與喚醒協調（`services/runtime/src/core/runtime.mjs`） | 注入時鐘、調度器、採樣、傳輸與 ID |
 | Runtime adapters | 系統指標、回環 HTTP、子程序 I/O 與目錄 | 不包含重連／喚醒策略 |
 | Native transport | 固定的上游 Core／SPP、認證與設備操作 | JSON Lines 與固定脫敏錯誤碼 |
 | Band controller | 快照、設定回執、前景生命週期與渲染狀態 | 注入 Vela API 與定時器 |
@@ -40,15 +40,15 @@ AI Hooks → 回環 HTTP → Node 執行時核心 → 傳輸適配器
 
 只有一個選定設備、一個傳輸子程序、最多一份待確認快照。採樣約每兩秒一次，最多一個採樣工作，不阻塞任務傳送；超過兩個採樣間隔的結果顯示未知，新數據替換尚未發送的舊數據。重連退避最多 30 秒，八次後停止；認證拒絕與客戶端競爭需要用戶處理。斷開會清除重連意圖；安裝暫停快照並等待有界結果。
 
-缺失 ACK 後進入 standby，只表示 Buddy 暫未回應，不能證明硬體休眠。空閒保持約 30 秒探測；開啟任務亮屏且仍有任務時，兩秒後重試傳送，減少退避對活動看門狗期限的消耗。原生命令仍循序執行，但獨立事件泵會在查詢期間轉送應用 ACK；獨立裝置資訊查詢並行執行，各自限制五秒。傳輸 generation 排除舊子程序回調；暫停、斷線、安裝清除待喚醒工作。停止取消定時器並結束 worker。
+缺失 ACK 後進入 standby，只表示 Buddy 暫未回應，不能證明硬體休眠。空閒保持約 30 秒探測；開啟任務亮屏且仍有任務時，兩秒後重試傳送，減少退避對活動看門狗期限的消耗。原生命令仍循序執行，並對 Buddy 清單同步、快照傳送與啟動設定 6 秒命令逾時，同時獨立事件泵會在查詢期間轉送應用 ACK；獨立裝置資訊查詢並行執行，各自限制五秒。傳輸 generation 排除舊子程序回調；暫停、斷線、安裝清除待喚醒工作。停止取消定時器並結束 worker。
 
 通道探測成功後，若開啟任務亮屏、任務仍活動且上次前景 Buddy 等待兩秒後仍未回應，可恢復一次有界喚醒；正常回執會取消它，重複失敗不會週期重開頁面。
 
 ## 活動與有界喚醒
 
-Hooks 僅包含事件、會話哈希和時間戳；接收器綁定 `127.0.0.1:10731`，拒絕瀏覽器來源寫入並限制輸入。Codex 相容路徑保留，新 provider 先命名空間再哈希。[內建指南](../../../services/runtime/integration-guide.md)定義目前接入方式（[ADR-016](ADR-016-bundled-integration.md)）；原始碼安裝器已退役，既有事件發送器保持相容。失敗時成功退出，不作權限決定。最多 128 個會話，僅存記憶體，聚合優先級為等待確認、執行、思考；不推斷並行工具或子代理數量。15 分鐘無事件只標為過期，仍保持活動與亮屏續期。`reset_activity` 清除觀察記錄，不取消 AI 任務。
+活動回報僅包含匿名來源／會話雜湊、遞增 `run`/`seq`、列舉狀態與可選交接目標；接收器綁定 `127.0.0.1:10731`（`/internal/buddy-activity`），拒絕瀏覽器來源寫入並限制輸入。[內建指南](../../../services/runtime/integration-guide.md)定義目前接入方式（[ADR-016](ADR-016-bundled-integration.md)）；原始碼安裝器與舊 Hook 發送器均已退役。失敗時以機器可讀回執 fail-open 回傳，不作權限決定。最多 128 個會話，僅存記憶體；原子上下文交接（`--replaces`）可在不觸發完成震動的情況下替換舊會話並留存墓碑以拒絕遲到封包。彙總優先級為等待確認、執行、思考；不推斷並行工具或子代理數量。15 分鐘無事件只標為過期，仍保持活動與亮屏續期。`reset_activity` 清除觀察記錄，不取消 AI 任務。
 
-提交任務、通用新輪次首個 working、新權限請求和完成可請求喚醒；同輪次後續 thinking 是恢復而不是新開始，普通指標和工具流量不能。只保留一個事件，TTL 60 秒，全局冷卻 10 秒，等待確認優先；取消和恢復工具執行會使舊請求失效。
+新輪次首個 `thinking` 或 `working`、新的 `needs_user` 和 `completed` 可請求喚醒；同輪次後續 `thinking` 是恢復而不是新開始，普通指標和工具流量不能。只保留一個事件，TTL 60 秒，全局冷卻 10 秒，等待確認優先；取消和恢復工具執行會使舊請求失效。
 
 新鮮可見且亮屏中的回執及未過期租約允許優先發快照；喚起期間 Hook 合入同一交易。隱藏或關閉亮屏的競爭允許在原期限內後備啟動一次（[ADR-015](ADR-015-coalesced-event-wake.md)）。
 
@@ -66,7 +66,7 @@ Hooks 僅包含事件、會話哈希和時間戳；接收器綁定 `127.0.0.1:10
 
 Buddy 0.5.4 起提供 `activityHold`。開啟後，遞增序號的活動快照續期本地看門狗；依 `capabilities.maxActivityHoldMs` 協商，上限 120000 毫秒，缺失或無效能力值保留舊版 15000 毫秒。獨立的喚醒確認期限仍為 15 秒。全部任務結束或關閉亮屏後，只啟動一次保存的待機寬限。普通空閒快照不滑動期限；同步中斷會本地過期，hide／exit 取消全部租約。亮度成功每 30 秒續期，失敗或回調超時兩秒後重試，負值 success 結果算失敗。可選 `sessionCounts` 在原圓環最多顯示六種併發顏色，不顯示數量文字或 provider 身份，獨立於主題。舊 Buddy 保持原字段和單次租約（[ADR-005](ADR-005-active-display.md)）。確認需要匹配 ACK、租約 ID／剩餘時間和接受的亮屏請求；韌體決定實際顯示，ACK 不測量物理螢幕。見[驗證指南](../testing.md)。
 
-ACK 的 `capabilities` 聲明最大租約、主題、頁面、省電。新主題只有明確支援才發送，避免舊 Buddy 拒絕整份快照。省電預設關閉，兩端持久化，僅對支援設備發送。動畫目標可設 10–30 FPS，預設 10，省電固定 10；buddyFps 經能力協商、整數校驗和持久化回執確認。角色外圈由完整原生邊框與固定 scroll 裁切視窗組成，一個 RGBA 邊框統一產生呼吸，八個固定 Loading 視窗的每幀工作量不隨任務顏色數增加。角色幾何快取，資源頁保留 progress 弧線。桌面預覽使用同一份共享幾何與新鮮回執的動畫相位／幀率，隱藏即停；任務數最多六色，準確數量留在桌面膠囊外（[ADR-008](ADR-008-animation-and-task-rings.md)）。認證後、每五分鐘和手動刷新時讀取 `device_status`，韌體、型號、電量、充電和存儲放入非持久化 `state.device`，不轉發序列號或 IMEI。
+ACK 的 `capabilities` 聲明最大租約、主題、頁面、省電。新主題只有明確支援才發送，避免舊 Buddy 拒絕整份快照。省電預設關閉，兩端持久化，僅對支援設備發送。動畫目標可設 10–30 FPS，預設 10，省電固定 10；buddyFps 經能力協商、整數校驗和持久化回執確認。角色外圈由完整原生邊框與固定 scroll 裁切視窗組成（隱藏裁切視窗跳過樣式寫入），一個 RGBA 邊框統一產生呼吸，幀排程保留 16 毫秒最小讓出下限避免逾時幀餓死 Vela 通訊與輸入，八個固定 Loading 視窗的每幀工作量不隨任務顏色數增加。角色幾何快取，資源頁保留 progress 弧線。桌面預覽使用同一份共享幾何與新鮮回執的動畫相位／幀率，隱藏即停；任務數最多六色，準確數量留在桌面膠囊外（[ADR-008](ADR-008-animation-and-task-rings.md)）。認證後、每五分鐘和手動刷新時讀取 `device_status`，韌體、型號、電量、充電和存儲放入非持久化 `state.device`，不轉發序列號或 IMEI。
 
 Buddy 安裝只在手環頁面管理。`state.buddy` 區分未知、檢查、缺失、已安裝、可更新、匹配、新版本、安裝中與錯誤。清單只包含 Buddy 是否存在及數字版本；無 ACK 不代表未安裝。初始／安裝後啟動復用清單，暫停啟動與背景重連只讀查詢。明確 `check_buddy` 先喚醒並確認顯示，再檢查清單；確認缺包時直接完成。隨包版本由實際 RPK 的 SHA-256 綁定。新 ACK 名稱恰好等於隨包版本時，即使緩存數字舊，也可確認 current，但不能推斷數字版本；清單變化會使舊證據失效，更大數字仍為 newer。傳輸完成不算安裝回執，後續 ACK 可獨立證明執行版本，不能重寫原缺失回執結果。安裝錯誤留在手環管理狀態（[ADR-007](ADR-007-band-installation-state.md)）。
 
@@ -78,7 +78,7 @@ Buddy 安裝只在手環頁面管理。`state.buddy` 區分未知、檢查、缺
 
 `scripts/prepare_shared.py` 將共享原始碼複製給 Vela，並包裝原 CommonJS 為瀏覽器 ESM，不改 export 字符串。App 副本與圖像都是生成產物。手環幾何源為 `packages/buddy-shared/presentation/geometry.js`，`scripts/render_band_ui.py` 只產生桌面縮圖並清除舊幀；桌面品牌源為 `apps/desktop/artwork/app-icon.png`，由 `prepare_desktop.py` 生成圖標及單色選單列模板。
 
-桌麵包在 `Contents/Resources/runtime` 攜帶 Node、執行時、共享原始碼、原生傳輸、RPK 和元數據，直接 Cargo 開發執行保留原始碼路徑後備。Worker 優先、GitHub 直連兜底的更新檢查、下載和驗證安裝屬於桌面更新器（[ADR-006](ADR-006-desktop-updates.md)），獨立於設備狀態。`mac/codex-hook.mjs` 與 `mac/buddy-runtime.mjs` 保留舊入口；數據位置、設定、Hooks 地址、包標識和公開 npm 命令不變。Rust 與 Quick App 獨立鎖定依賴，不引入工作區管理器或執行時重寫。
+桌麵包在 `Contents/Resources/runtime` 攜帶 Node、執行時、共享原始碼、原生傳輸、RPK 和元數據，直接 Cargo 開發執行保留原始碼路徑後備。Worker 優先、GitHub 直連兜底的更新檢查、下載和驗證安裝屬於桌面更新器（[ADR-006](ADR-006-desktop-updates.md)），獨立於設備狀態。`mac/buddy-runtime.mjs` 保留相容執行時入口；數據位置、設定、本機連接埠、包標識和公開 npm 命令不變。Rust 與 Quick App 獨立鎖定依賴，不引入工作區管理器或執行時重寫。
 
 
 正式手環頁面與桌面預覽使用共用程式幾何（ADR-008）；RPK 圖片僅保留入口圖示，本地建置器暫存同一 UI 的測試版本。後續手環介面優先使用程式繪製並保留已確認設計；圖片例外、效能及實機檢查遵循[快應用介面指南](../development/quickapp-ui.md)。

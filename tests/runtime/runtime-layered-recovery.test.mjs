@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runtimeHarness,ack} from '../helpers/runtime.mjs';
-import {channelEvidence} from '../../services/runtime/src/core/buddy-state.mjs';
+import {channelEvidence} from '../../services/runtime/src/core/runtime.mjs';
 
 test('missing app ACK probes without tearing down a healthy transport, retaining first cause',async t=>{
   let reply=true;

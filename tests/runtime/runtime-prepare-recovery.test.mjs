@@ -46,7 +46,7 @@ async function reconnectFailure({code='app_query_failed',recover=true,probe=true
     }
   }});
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
-  await h.connect();h.hook('UserPromptSubmit');await h.clock.advance(14000);
+  await h.connect();h.activity('thinking');await h.clock.advance(14000);
   assert.equal(h.state.connection,'connected');
   awake=false;h.children[0].event({event:'error',code:'bluetooth_link_closed',message:'fixture link closed'});
   h.children[0].kill();await h.clock.advance(2000);assert.equal(h.children.length,2);
@@ -79,7 +79,7 @@ for(const action of ['stop','pause','disable','reset','disconnect','install','ma
   await h.clock.advance(18000);assert.equal(h.state.wake.reason,'activity_prepare_retry');
   assert.equal(h.state.wake.status,'sending');
   const child=h.children.at(-1),id=h.calls.filter(c=>c.op==='launch_buddy').at(-1).id;
-  if(action==='stop')h.hook('Stop');
+  if(action==='stop')h.activity('completed');
   else if(action==='disable')await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:false}});
   else if(action==='pause')await h.runtime.dispatch({op:'pause',value:true});
   else if(action==='reset')await h.runtime.dispatch({op:'reset_activity'});
@@ -97,7 +97,7 @@ for(const options of [{probe:false},{probe:null},{inventory:false},{code:'app_la
 
 for(const action of ['stop','pause','disable','reset','disconnect','install'])test(`preparation recovery cancels on ${action}`,async t=>{
   const h=await reconnectFailure({recover:false});t.after(()=>h.runtime.stop());const before=h.launches();
-  if(action==='stop')h.hook('Stop');
+  if(action==='stop')h.activity('completed');
   else if(action==='disable')await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:false}});
   else if(action==='pause')await h.runtime.dispatch({op:'pause',value:true});
   else if(action==='reset')await h.runtime.dispatch({op:'reset_activity'});

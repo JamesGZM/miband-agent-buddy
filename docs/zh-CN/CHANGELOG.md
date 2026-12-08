@@ -4,6 +4,21 @@
 
 这里记录主要变化。桌面 App 与 Buddy 分别维护版本。
 
+## [0.7.11] - 2026-12-08
+
+### 改进
+
+- 将运行时核心合并为单一纯协调模块（`services/runtime/src/core/runtime.mjs`），并退役旧平台专用 Hook 发送器（`mac/codex-hook.mjs`、`agent-hook.mjs`、`cursor-hook.mjs`、`codex-hook.mjs`、`deliver-hook.mjs`）及 `/api/codex-event` 路由，统一收口到通用 `--buddy-cli` 合约。
+- 为 `--buddy-cli report` 新增可选 `--replaces` 与 `--replaces-source` 参数，在上下文交接、压缩或切换模型／账号时原子替换旧会话（不触发完成震动），并拦截旧会话的迟到包避免重复任务。
+- 在内置接入指南中明确多智能体编排规则：优先接入编排器线程生命周期，父轮次仅因等待存活子智能体／后台子工作（如 `waiting_for_children`）而暂停时禁止提前上报 `completed`，并将可观测的子任务 `needs_user` 向上归并到父任务。
+- Buddy **0.5.22 / code 45** 在 100% 保留既有视觉设计的前提下启用生产 JS 压缩（`pages/index/index.js` 由约 227 KB 降至约 52 KB）与 PNG8 图标压缩（`common/icon.png` 由约 31 KB 降至约 14 KB），移除正式包中的 `boundsProbe` 原生布局查询探针，跳过隐藏裁切窗口的冗余样式写入，增加 16 ms 最小帧调度让出下限，并在退出时先显式关闭通道与子控制器。
+- 将覆盖重装前收到 `exitReady` 回执后的等待宽限由 600 ms 拉长至 2000 ms（无回执兜底 3000 ms），并为原生蓝牙传输层的 `send_message` 与 `launch` 增加 6 秒命令超时以防传输队列永久阻塞。
+
+### 验证边界
+
+- 本地通过 407 项 Node 测试、架构检查（143 个源文件）、46 项桌面 Rust 测试、18 项传输 Rust 测试及 SAR 补丁测试。实机已确认覆盖重装无重启及线上跨 `source` 的 `--replaces` 交接；长时间连续运行稳定性及各宿主自动回调仍待持续观察。
+- Mac 包维持 ad-hoc 签名，未经过 Apple 公证。Windows 安装包未签名且仍属实验版本；Windows 蓝牙/SPP 尚未实机验证。
+
 ## 文档更新 (2026-11-18)
 
 - 更新 AI 接入说明与 macOS 截图，并记录手环断线及偶尔卡死后重启的用户反馈。

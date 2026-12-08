@@ -4,8 +4,7 @@ import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createCodexState} from '../../services/runtime/src/core/codex-state.mjs';
-import {createActivityIngress} from '../../services/runtime/src/core/activity-ingress.mjs';
+import {createActivityTracker} from '../../services/runtime/src/core/runtime.mjs';
 import {sanitizeActivity, validateActivity} from '../../services/runtime/src/adapters/activity-contract.mjs';
 import {createHookServer} from '../../services/runtime/src/adapters/hook-server.mjs';
 import {submitActivity} from '../../services/runtime/src/adapters/activity-client.mjs';
@@ -16,13 +15,12 @@ const fixture = {source:'client-a',session:'conversation-a',run:1,seq:1,state:'t
 const flags = value => ['report',...Object.entries(value).flatMap(([key,value])=>['--'+key,String(value)])];
 function harness(options = {}) {
   let now=1000;
-  const state=createCodexState({now:()=>now});
-  const ingress=createActivityIngress({now:()=>now,accept:event=>state.accept(event),...options});
-  return {state, ingress, send:value=>ingress.accept(sanitizeActivity({...fixture,...value})), advance:ms=>now+=ms};
+  const state=createActivityTracker({now:()=>now,...options});
+  return {state, send:value=>state.report(sanitizeActivity({...fixture,...value})), advance:ms=>now+=ms};
 }
 async function receiver(t) {
   const h=harness();
-  const server=createHookServer({accept:h.state.accept,report:h.ingress.accept,status:h.state.status});
+  const server=createHookServer({report:h.state.report,status:h.state.status});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{server.closeAllConnections();server.close();});
   return {...h,port:server.address().port};
@@ -89,12 +87,12 @@ test('repeated messages and retries retain one task while another conversation s
   assert.equal(h.state.status().activeSessions,0);
 });
 
-test('aggregate status never identifies an AI provider for generic or legacy events', () => {
+test('aggregate status never identifies an AI provider across concurrent clients', () => {
   const h=harness();
   const identity=()=>({source:h.state.status().source,scope:h.state.status().scope});
   assert.deepEqual(identity(),{source:'buddy-activity',scope:'aggregate'});
   h.send({state:'working'});
-  h.state.accept({event:'PermissionRequest',session:'a'.repeat(64),at:1000});
+  h.send({source:'client-b',session:'other',state:'needs_user'});
   assert.equal(h.state.status().activeSessions,2);
   assert.deepEqual(identity(),{source:'buddy-activity',scope:'aggregate'});
   assert.equal(h.send({seq:2,state:'completed'}).accepted,true);
@@ -129,11 +127,12 @@ test('CLI submission reaches runtime ingress and returns receipt without a band'
   assert.equal((await runBuddyCli([...flags(fixture),'--prompt','synthetic-private'],{submit})).value.code,'invalid_arguments');
 });
 
-test('private ingress rejects browser-origin writes and never accepts raw content', async t => {
+test('private ingress rejects browser-origin writes, legacy routes and raw content', async t => {
   const h=await receiver(t),url=`http://127.0.0.1:${h.port}/internal/buddy-activity`;
   const send=(body,headers={})=>fetch(url,{method:'POST',headers:{'X-Buddy-Local':'1',...headers},body:JSON.stringify(body)});
   assert.equal((await send({operation:'report',activity:fixture},{Origin:'https://example.invalid'})).status,403);
   assert.equal((await send({operation:'report',activity:{...fixture,prompt:'synthetic-private'}})).status,400);
+  assert.equal((await fetch(`http://127.0.0.1:${h.port}/api/codex-event`,{method:'POST',headers:{'X-Band-Codex':'1'},body:'{}'})).status,404);
   assert.equal(h.state.status().eventCount,0);
 });
 
@@ -181,4 +180,48 @@ test('independent CLI child processes share one runtime without blocking on devi
   const endings=await Promise.all([report({source:'client-b',seq:2,state:'cancelled'}),report({session:'conversation-b',seq:2,state:'failed'})]);
   assert.ok(endings.every(reply=>reply.accepted));
   assert.equal(h.state.status().activeSessions,0);
+});
+
+test('context handoff atomically supersedes the prior session, blocks late duplicates and works at capacity', async t => {
+  let now = 1000;
+  const events = [];
+  const tracker = createActivityTracker({now: () => now, onEvent: (e, prev) => events.push({state: e.state, prev: prev?.mode}), capacity: 2});
+  assert.equal(tracker.report(sanitizeActivity({...fixture, session: 'thread-old', state: 'working'})).accepted, true);
+  assert.equal(tracker.report(sanitizeActivity({...fixture, session: 'other-thread', state: 'thinking'})).accepted, true);
+  assert.equal(tracker.status().activeSessions, 2);
+
+  // Handoff at capacity limit replaces thread-old without emitting Stop (no completion vibration) or hitting capacity.
+  const handoff = tracker.report(sanitizeActivity({...fixture, session: 'thread-new', replaces: 'thread-old', state: 'thinking'}));
+  assert.equal(handoff.accepted, true);
+  assert.equal(tracker.status().activeSessions, 2);
+  assert.deepEqual(tracker.status().sessionCounts, {thinking: 2, working: 0, attention: 0});
+  assert.ok(events.some(e => e.state === 'cancelled' && e.prev === 'working'));
+  assert.ok(events.every(e => e.state !== 'completed'));
+
+  // Cross-source handoff with spare capacity leaves a tombstone so late events from old session cannot ghost a 2nd task,
+  // and observers never observe a transient activeSessions === 0 dip during an active-to-active handoff.
+  const observedActive = [];
+  const cross = createActivityTracker({now: () => now, onEvent: () => observedActive.push(cross.status().activeSessions)});
+  assert.equal(cross.report(sanitizeActivity({source: 'provider-a', session: 'conv-1', run: 1, seq: 1, state: 'thinking'})).accepted, true);
+  observedActive.length = 0;
+  assert.equal(cross.report(sanitizeActivity({source: 'provider-b', session: 'conv-2', run: 1, seq: 1, state: 'working', replaces: 'conv-1', replacesSource: 'provider-a'})).accepted, true);
+  assert.deepEqual(observedActive, [1, 1], 'active-to-active handoff must keep activeSessions === 1 across observer callbacks');
+  assert.equal(cross.status().activeSessions, 1);
+  assert.equal(cross.status().state, 'working');
+  assert.equal(cross.report(sanitizeActivity({source: 'provider-a', session: 'conv-1', run: 1, seq: 2, state: 'working'})).code, 'ignored');
+  assert.equal(cross.report(sanitizeActivity({source: 'provider-a', session: 'conv-1', run: 2, seq: 1, state: 'thinking'})).code, 'ignored');
+  assert.equal(cross.status().activeSessions, 1);
+
+  // CLI flag validation and end-to-end handoff through hook server.
+  const server = createHookServer({report: cross.report, status: cross.status});
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const submit = value => submitActivity(value, {port: server.address().port});
+  assert.equal((await runBuddyCli([...flags({source: 'provider-b', session: 'conv-3', run: 1, seq: 1, state: 'thinking'}), '--replaces', 'conv-2'], {submit})).value.accepted, true);
+  assert.equal(cross.status().activeSessions, 1);
+  assert.equal((await runBuddyCli([...flags({source: 'provider-c', session: 'conv-4', run: 1, seq: 1, state: 'thinking'}), '--replaces', 'conv-3', '--replaces-source', 'provider-b'], {submit})).value.accepted, true);
+  assert.equal(cross.status().activeSessions, 1);
+  assert.equal((await runBuddyCli([...flags(fixture), '--replaces-source', 'provider-a'], {submit})).value.code, 'invalid_arguments');
+  assert.throws(() => validateActivity({...fixture, replacesSource: 'provider-a'}));
+  assert.throws(() => validateActivity({...fixture, replaces: '/bad/path'}));
 });

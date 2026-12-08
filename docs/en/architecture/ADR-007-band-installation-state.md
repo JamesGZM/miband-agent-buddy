@@ -30,7 +30,7 @@ All Buddy package status and update controls belong to the band page. The About 
 
 ## Updating a running page
 
-Before replacing a package, the runtime asks a recently responsive, exit-capable Buddy to exit using the existing snapshot command. A matching receipt starts a 600 ms grace; no receipt falls back to installation after 2 seconds. Other pages install directly without an extra launch. Disconnect and transport replacement cancel the owned preflight timer; late receipts cannot start another transfer. The original total installation deadline remains in force.
+Before replacing a package, the runtime asks a recently responsive, exit-capable Buddy to exit using the existing snapshot command. A matching receipt starts a 2000 ms grace; no receipt falls back to installation after 3 seconds. Other pages install directly without an extra launch. Disconnect and transport replacement cancel the owned preflight timer; late receipts cannot start another transfer. The original total installation deadline remains in force.
 
 Two local updates left Buddy visible but without synchronization until the user exited/reopened it. This supports testing orderly page shutdown before replacement; it does not prove a firmware/interconnect root cause. Tests cover ordering, bounded fallback, cancellation and late receipts; physical validation is separate.
 

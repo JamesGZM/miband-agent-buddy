@@ -9,7 +9,7 @@ async function setup({active=true,keep=true,visible=1}={}){
     if(c.op==='snapshot'&&awake)child.later(ack(c.payload,{keepScreen:'on',wakeDisplay:{id:c.payload.wakeId,remainingMs:20000},capabilities:{activityHold:true},pageLifecycle:{visible}}));
   }});
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:keep}});
-  await h.connect();if(active)h.hook('UserPromptSubmit');await h.clock.advance(18000);
+  await h.connect();if(active)h.activity('thinking');await h.clock.advance(18000);
   h.children[0].event({event:'battery',percent:60,charging:false});
   return {...h,get state(){return h.state;},hide(){awake=false;},cover(){visible=0;},launches:()=>h.calls.filter(c=>c.op==='launch_buddy').length};
 }

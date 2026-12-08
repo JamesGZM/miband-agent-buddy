@@ -93,6 +93,10 @@ mod tests {
             .context("Core authentication failed");
         assert_eq!(classify_error(&error), "auth_rejected");
         assert_eq!(
+            classify_error(&anyhow::anyhow!("Buddy snapshot send timed out")),
+            "timeout"
+        );
+        assert_eq!(
             classify_error(&anyhow::anyhow!("deadline has elapsed")),
             "timeout"
         );

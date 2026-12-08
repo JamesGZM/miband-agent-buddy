@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBatteryAlert} from '../../services/runtime/src/core/battery-alert.mjs';
+import {createBatteryAlert} from '../../services/runtime/src/core/runtime.mjs';
 import {runtimeHarness} from '../helpers/runtime.mjs';
 
 test('strict low threshold, deduplication, recovery and malformed samples',()=>{

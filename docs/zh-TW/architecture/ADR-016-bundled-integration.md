@@ -24,7 +24,7 @@ CLI 本機接收時限 300ms，不等待裝置。宿主限制程序啟動時間�
 
 ## 退役原始碼安裝器
 
-從 scripts 目錄移除 `install_agent_hooks.mjs`、`install_codex_hooks.mjs` 及安裝器專屬測試。繼續保留舊平台自動寫入器會與宿主自選的通用接入衝突。公開命令 `npm run hooks:install` 保留為唯讀 `buddy-cli.mjs guide` 別名，不再寫入設定，也不支援舊安裝參數。測試驗證此入口輸出完整指南且不修改宿主設定，並保留兩個 Mac 相容入口。既有事件發送器、接收合約與使用者本機備份不變。ADR-004/013 的安裝器歷史記錄不代表目前操作方式。
+從 scripts 目錄移除 `install_agent_hooks.mjs`、`install_codex_hooks.mjs` 及安裝器專屬測試，並退役舊的平台專用 Hook 發送器（`mac/codex-hook.mjs`、`services/runtime/bin/{codex,agent,cursor,deliver}-hook.mjs`、`services/runtime/src/adapters/{codex,agent,cursor}-hook.mjs`、`hook-delivery.mjs`）及 `/api/codex-event` 路由。在 Buddy 內繼續保留平台專用 Hook 翻譯器與由接入 AI 自主選擇宿主觸發器、統一呼叫 `--buddy-cli` 的設計衝突。公開命令 `npm run hooks:install` 保留為唯讀 `buddy-cli.mjs guide` 別名，保留 `mac/buddy-runtime.mjs` 相容執行入口。ADR-004/013 的歷史安裝器與發送器決策不代表目前實作。
 
 ## 相容性
 
@@ -32,7 +32,7 @@ CLI 本機接收時限 300ms，不等待裝置。宿主限制程序啟動時間�
 
 聚合狀態以 `source: "buddy-activity"` 標識子系統，新增 `scope: "aggregate"`。原先寫死的 `codex-hooks` 並非實際來源歸因。計數與時間戳涵蓋所有對話，不能據此判斷某個輪次狀態或 Hooks 設定，應驗證該輪次的回報回執。匿名輸入 source 身分不變，也不在狀態中暴露。
 
-保留舊 Hook 連接埠、相容入口、v1 合約、私密路徑與 npm 命令。CLI 旗標及匿名欄位不變。明確退役 MCP 入口，接入 AI 應預覽後僅移除宿主的 Buddy MCP 登錄項；不自動遷移舊 Hooks 或重複回報。不改手環、不新增雲端或遙測、不發佈或安裝全域設定。
+保留本機回環連接埠（`127.0.0.1:10731`）、`mac/buddy-runtime.mjs` 相容入口、v1 合約、私密路徑與公開 npm 命令。CLI 保留匿名活動欄位並新增可選 `--replaces` / `--replaces-source` 支援原子上下文交接替換。舊 `/api/codex-event`、平台專用 Hook 發送器及 MCP 入口均已退役。不改手環、不新增雲端或遙測、不發佈或安裝全域設定。
 
 ## 入口檔案身分
 

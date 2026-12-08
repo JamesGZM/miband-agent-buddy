@@ -1,4 +1,5 @@
 import { createRuntime } from '../../services/runtime/src/core/runtime.mjs';
+import { sanitizeActivity } from '../../services/runtime/src/adapters/activity-contract.mjs';
 
 export function fakeClock() {
   let at = 1000000, id = 0;
@@ -45,6 +46,16 @@ export function runtimeHarness({onWrite = () => {}, sample, timings, bandPackage
       return child;
     },
   });
+  const runs = new Map();
+  const ENDED = new Set(['completed', 'cancelled', 'failed']);
+  function activity(state, session = 'a', extra = {}) {
+    const cur = runs.get(session) || { run: 0, seq: 0, ended: true };
+    if (cur.ended) { cur.run += 1; cur.seq = 0; cur.ended = false; }
+    cur.seq += 1;
+    if (ENDED.has(state)) cur.ended = true;
+    runs.set(session, cur);
+    return runtime.acceptActivity(sanitizeActivity({ source: 'fixture', session, run: cur.run, seq: cur.seq, state, ...extra }));
+  }
   return {
     runtime, clock, states, children, calls,
     get state() {return states.at(-1);},
@@ -53,7 +64,7 @@ export function runtimeHarness({onWrite = () => {}, sample, timings, bandPackage
       await runtime.dispatch({op: 'connect', address: 'fixture', key: '0'.repeat(32)});
       children.at(-1).event({event: 'authenticated'});
     },
-    hook(event) {runtime.acceptHook({event, session: 'a'.repeat(64), at: clock.now()});},
+    activity,
   };
 }
 

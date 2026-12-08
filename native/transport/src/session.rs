@@ -25,6 +25,8 @@ pub async fn run(mut rx: tokio::sync::mpsc::Receiver<Value>) -> Result<()> {
     result
 }
 
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
+
 async fn command_loop(mut rx: tokio::sync::mpsc::Receiver<Value>, addr: String) -> Result<()> {
     let mut ready = false;
     while let Some(command) = rx.recv().await {
@@ -40,19 +42,23 @@ async fn command_loop(mut rx: tokio::sync::mpsc::Receiver<Value>, addr: String) 
             Operation::Snapshot { payload } => {
                 async {
                     if !ready {
-                        tokio::time::timeout(Duration::from_secs(6), sync_app(addr.clone()))
+                        tokio::time::timeout(COMMAND_TIMEOUT, sync_app(addr.clone()))
                             .await
                             .context("Buddy inventory query failed")??;
                         ready = true;
                     }
                     let data = serde_json::to_vec(&payload)?;
                     anyhow::ensure!(data.len() <= 1024, "Payload too large");
-                    corelib::device::thirdparty_app::send_message(
-                        addr.clone(),
-                        "com.macprobe.band9".into(),
-                        data,
+                    tokio::time::timeout(
+                        COMMAND_TIMEOUT,
+                        corelib::device::thirdparty_app::send_message(
+                            addr.clone(),
+                            "com.macprobe.band9".into(),
+                            data,
+                        ),
                     )
-                    .await?;
+                    .await
+                    .context("Buddy snapshot send timed out")??;
                     Ok(())
                 }
                 .await
@@ -63,18 +69,23 @@ async fn command_loop(mut rx: tokio::sync::mpsc::Receiver<Value>, addr: String) 
             Operation::LaunchBuddy => {
                 async {
                     if !ready {
-                        tokio::time::timeout(Duration::from_secs(6), sync_app(addr.clone()))
+                        tokio::time::timeout(COMMAND_TIMEOUT, sync_app(addr.clone()))
                             .await
                             .context("Buddy inventory query failed")??;
                         ready = true;
                     }
-                    corelib::device::thirdparty_app::launch(
-                        addr.clone(),
-                        "com.macprobe.band9".into(),
-                        "hap://app/com.macprobe.band9/pages/index".into(),
+                    tokio::time::timeout(
+                        COMMAND_TIMEOUT,
+                        corelib::device::thirdparty_app::launch(
+                            addr.clone(),
+                            "com.macprobe.band9".into(),
+                            "hap://app/com.macprobe.band9/pages/index".into(),
+                        ),
                     )
                     .await
-                    .context("Buddy launch command failed")
+                    .context("Buddy launch command failed")?
+                    .context("Buddy launch command failed")?;
+                    Ok(())
                 }
                 .await
             }

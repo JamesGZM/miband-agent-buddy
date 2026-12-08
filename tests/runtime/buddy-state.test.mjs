@@ -5,7 +5,7 @@ import {
   canRetryTransportError,
   confirmedSettings,
   reconnectDelay,
-} from "../../services/runtime/src/core/buddy-state.mjs";
+} from "../../services/runtime/src/core/runtime.mjs";
 test("only the current pending snapshot can advance delivery", () => {
   const pending = { session: "new", seq: 5 },
     ack = {

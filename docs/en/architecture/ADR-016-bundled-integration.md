@@ -26,7 +26,7 @@ A second public API duplicates the integration surface. An MCP layer adds config
 
 ## Retired checkout installers
 
-Remove `install_agent_hooks.mjs` and `install_codex_hooks.mjs` from the scripts directory, along with installer-only tests. Keeping the old automatic platform writer would conflict with the generic host-selected setup. Preserve the public `npm run hooks:install` name as a read-only alias to `buddy-cli.mjs guide`; it no longer writes configuration and old installer flags are unsupported. Tests verify the alias prints the complete guide without changing host configuration, and that both Mac compatibility entries remain. Existing event senders, receiver contracts and user-local backups remain untouched. Historical installer decisions in ADR-004/013 do not prescribe current setup.
+Remove `install_agent_hooks.mjs` and `install_codex_hooks.mjs` from the scripts directory, along with installer-only tests, and retire the legacy per-host hook senders (`mac/codex-hook.mjs`, `services/runtime/bin/{codex,agent,cursor,deliver}-hook.mjs`, `services/runtime/src/adapters/{codex,agent,cursor}-hook.mjs`, `hook-delivery.mjs`) and `/api/codex-event` route. Keeping platform-specific hook translators in Buddy conflicts with letting each integrating AI host select its own lifecycle trigger and report via the single universal `--buddy-cli` contract. Preserve the public `npm run hooks:install` name as a read-only alias to `buddy-cli.mjs guide` and keep `mac/buddy-runtime.mjs` as the runtime compatibility entrypoint. Historical installer and sender decisions in ADR-004/013 do not prescribe current setup.
 
 ## Compatibility
 
@@ -34,7 +34,7 @@ The desktop payload now uses a shared explicit resource boundary instead of copy
 
 Aggregate status identifies the subsystem as `source: "buddy-activity"` and adds `scope: "aggregate"`. The previous hardcoded `codex-hooks` label was not provider attribution. Counts and timestamps cover all conversations and cannot establish a particular run's state or Hook configuration; verify that run's report receipt instead. Anonymous input source IDs remain unchanged and are not exposed by status.
 
-Keep existing Hook endpoint, compatibility entrypoints, wire v1, private data and npm commands. CLI flags and anonymous activity fields are unchanged. The MCP entrypoint is explicitly retired; existing host MCP registrations must be removed by the setup agent after reviewing only the Buddy entry. Do not auto-migrate legacy Hooks or double-report them. No band change, cloud service, telemetry, release or global configuration installation is part of this decision.
+Keep the loopback port (`127.0.0.1:10731`), `mac/buddy-runtime.mjs` compatibility entrypoint, wire v1, private data and public npm commands. CLI flags retain the anonymous activity fields and add optional `--replaces` / `--replaces-source` for atomic context-handoff replacement. Legacy `/api/codex-event`, per-host hook senders and the MCP entrypoint are retired. No band change, cloud service, telemetry, release or global configuration installation is part of this decision.
 
 ## Entrypoint identity
 

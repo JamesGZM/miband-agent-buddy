@@ -1,13 +1,232 @@
-import { createWakePolicy } from './wake-policy.mjs';
-import { createCodexState } from './codex-state.mjs';
-import { createActivityIngress } from './activity-ingress.mjs';
-import { initialBuddyState, checkedBuddyState, acknowledgedBuddyState } from './band-package-state.mjs';
-import { acceptAck, confirmedSettings, reconnectDelay, canRetryTransportError, channelEvidence } from './buddy-state.mjs';
 import wire from '../../../../packages/buddy-shared/protocol/runtime.js';
 import activityRing from '../../../../packages/buddy-shared/presentation/activity-ring.js';
-import { createBatteryAlert } from './battery-alert.mjs';
-import { createCompletionQueue } from './completion-queue.mjs';
 import snapshotProtocol from '../../../../packages/buddy-shared/protocol/snapshot.js';
+
+const { matchesAck } = snapshotProtocol;
+
+// --- Unified pure runtime core helpers (activity, wake, completion, package, battery, ack) ---
+
+const ACTIVITY_MODES = { thinking: 'thinking', working: 'working', needs_user: 'attention', completed: 'complete', cancelled: 'idle', failed: 'idle' };
+const ACTIVITY_ENDED = new Set(['completed', 'cancelled', 'failed']);
+const ACTIVE_MODES = new Set(['thinking', 'working', 'attention']);
+const STALE_AFTER = 15 * 60 * 1000;
+
+export function createActivityTracker({ now = Date.now, onEvent = () => {}, capacity = 128, rate = 30 } = {}) {
+  const sessions = new Map();
+  let lastEventAt = null, eventCount = 0;
+
+  function evictSuperseded() {
+    for (const [id, item] of sessions) {
+      if (item.superseded) { sessions.delete(id); return true; }
+    }
+    return false;
+  }
+
+  // Universal CLI activity ingress with ordered run/seq watermarks and atomic context handoff.
+  function report(value) {
+    if (!value || typeof value.session !== 'string' || value.session.length !== 64 ||
+        !/^[a-f0-9]{64}$/.test(value.session) || !Object.hasOwn(ACTIVITY_MODES, value.state) ||
+        !Number.isSafeInteger(value.run) || value.run < 1 || !Number.isSafeInteger(value.seq) || value.seq < 1 ||
+        (value.replaces !== undefined && (typeof value.replaces !== 'string' || !/^[a-f0-9]{64}$/.test(value.replaces)))) {
+      return { accepted: false, code: 'invalid_activity' };
+    }
+    const old = sessions.get(value.session), at = now();
+    if (old?.superseded) return { accepted: false, code: 'ignored' };
+    if (old && (value.run < old.run || (value.run === old.run && (value.seq <= old.seq || ACTIVITY_ENDED.has(old.state))))) {
+      return { accepted: false, code: 'ignored' };
+    }
+    const count = old && at - old.windowAt < 1000 ? old.count + 1 : 1;
+    // Endings may pass the activity rate limit so busy senders can still close.
+    if (count > rate && (!ACTIVITY_ENDED.has(value.state) || count > rate + 1)) {
+      return { accepted: false, code: 'rate_limited' };
+    }
+    const replaces = value.replaces && value.replaces !== value.session ? value.replaces : null;
+    const replacing = replaces ? sessions.get(replaces) : null;
+    if (!old && sessions.size >= capacity && !replacing && !evictSuperseded()) {
+      return { accepted: false, code: 'capacity' };
+    }
+    let cancelEvent = null;
+    if (replaces) {
+      if (replacing) {
+        if (ACTIVE_MODES.has(replacing.mode)) {
+          cancelEvent = { state: 'cancelled', session: replaces, at, run: replacing.run, seq: replacing.seq, runStart: false };
+        }
+        if (!old && sessions.size >= capacity) {
+          sessions.delete(replaces);
+        } else {
+          sessions.set(replaces, { ...replacing, at, mode: 'idle', state: 'cancelled', superseded: true });
+        }
+      } else if ((old ? sessions.size : sessions.size + 1) < capacity) {
+        sessions.set(replaces, { at, mode: 'idle', state: 'cancelled', superseded: true, run: 0, seq: 0, windowAt: at, count: 0 });
+      }
+    }
+    const runStart = !old || value.run > old.run;
+    const event = { state: value.state, session: value.session, at, run: value.run, seq: value.seq, runStart };
+    sessions.set(value.session, {
+      at, mode: ACTIVITY_MODES[value.state],
+      run: value.run, seq: value.seq, state: value.state, windowAt: count === 1 ? at : old.windowAt, count,
+    });
+    lastEventAt = at; eventCount++;
+    if (cancelEvent) onEvent(cancelEvent, replacing);
+    onEvent(event, old);
+    return { accepted: true, code: 'accepted' };
+  }
+
+  function status() {
+    const at = now();
+    let selected = null;
+    const rank = { attention: 4, working: 3, thinking: 2, complete: 1, idle: 0 };
+    for (const [id, item] of sessions) {
+      if (at - item.at > STALE_AFTER && !ACTIVE_MODES.has(item.mode)) { sessions.delete(id); continue; }
+      const mode = item.mode === 'complete' && at - item.at > 4000 ? 'idle' : item.mode;
+      if (!selected || rank[mode] > rank[selected.state] || (rank[mode] === rank[selected.state] && item.at > selected.at)) {
+        selected = { state: mode, at: item.at, stale: at - item.at > STALE_AFTER };
+      }
+    }
+    const sessionCounts = { thinking: 0, working: 0, attention: 0 };
+    let freshActiveSessions = 0, staleSessions = 0;
+    for (const item of sessions.values()) {
+      if (Object.hasOwn(sessionCounts, item.mode)) {
+        sessionCounts[item.mode]++;
+        if (at - item.at > STALE_AFTER) staleSessions++; else freshActiveSessions++;
+      }
+    }
+    return {
+      connected: lastEventAt !== null, state: selected?.state ?? 'idle', source: 'buddy-activity', scope: 'aggregate',
+      stale: staleSessions > 0, lastEventAt, eventCount,
+      activeSessions: freshActiveSessions + staleSessions, freshActiveSessions, staleSessions, sessionCounts,
+    };
+  }
+
+  function reset() { sessions.clear(); }
+  return { report, status, reset };
+}
+
+// Events and bounded recovery evidence, never elapsed task time or metrics, request a wake.
+export function createWakePolicy({ now = Date.now, cooldown = 10000, ttl = 60000 } = {}) {
+  let pending = null, lastLaunch = -Infinity;
+  return {
+    observe(event, previous, { coalesce = false } = {}) {
+      let reason = null, mode = null;
+      if (event.runStart && (event.state === 'thinking' || event.state === 'working')) { reason = 'start'; mode = event.state; }
+      if (event.state === 'needs_user' && previous?.mode !== 'attention') { reason = 'attention'; mode = 'attention'; }
+      if (event.state === 'completed' && (!previous || ACTIVE_MODES.has(previous.mode))) { reason = 'complete'; mode = 'complete'; }
+      if (pending?.session === event.session && ACTIVITY_ENDED.has(event.state)) pending = null;
+      if (pending?.session === event.session && pending.reason === 'attention' && (event.state === 'thinking' || event.state === 'working')) pending = null;
+      if (coalesce) return;
+      if (reason && !(pending?.user && now() - pending.at <= ttl)) {
+        const next = { session: event.session, reason, mode, at: now() };
+        if (!pending || now() - pending.at > ttl || pending.session === event.session || pending.reason !== 'attention' || reason === 'attention') pending = next;
+      }
+    },
+    requestConnection(reason = 'connection') {
+      if (!pending || now() - pending.at > ttl) pending = { reason, mode: 'idle', at: now() };
+    },
+    clearConnection(reason) { if (pending?.reason === reason && !pending.user && !pending.session) pending = null; },
+    requestUser(kind, operation) { pending = { reason: 'user', kind, operation, mode: null, user: true, at: now() }; },
+    take(enabled) {
+      if (!enabled) { pending = null; return null; }
+      if (pending && now() - pending.at > ttl) pending = null;
+      if (!pending || (!pending.user && now() - lastLaunch < cooldown)) return null;
+      const next = pending; pending = null; lastLaunch = now(); return next;
+    },
+    clear() { pending = null; },
+    clearEvents() { if (pending?.session) pending = null; },
+  };
+}
+
+export function createCompletionQueue({ now, makeId }) {
+  const TERMINAL = new Set(['accepted', 'error']);
+  const TTL = 60000, LIMIT = 128;
+  let waiting = [], flight = null;
+  function expire() {
+    const at = now();
+    waiting = waiting.filter(time => at >= time && at - time < TTL);
+    if (flight && (at < flight.at || at - flight.at >= TTL)) flight = null;
+  }
+  return {
+    observe(event, previous, enabled) {
+      expire();
+      if (enabled && event.state === 'completed' && ACTIVE_MODES.has(previous?.mode) &&
+          waiting.length + (flight?.count || 0) < LIMIT) waiting.push(now());
+    },
+    plan(supported) {
+      expire();
+      if (!supported) return null;
+      if (!flight && waiting.length) { flight = { id: makeId(), count: waiting.length, at: waiting[0] }; waiting = []; }
+      return flight ? { id: flight.id, count: flight.count } : null;
+    },
+    acknowledge(receipt) {
+      if (flight && receipt?.id === flight.id && TERMINAL.has(receipt.status)) flight = null;
+    },
+    clear() { waiting = []; flight = null; },
+  };
+}
+
+export function createBatteryAlert() {
+  let low = false, sequence = 0;
+  return {
+    observe(percent) {
+      if (!Number.isInteger(percent) || percent < 0 || percent > 100) return;
+      if (percent < 20) { if (!low) sequence++; low = true; } else low = false;
+    },
+    reset() { low = false; },
+    snapshot() { return { active: low, sequence }; },
+  };
+}
+
+export function initialBuddyState(available = null) {
+  return {
+    status: 'unknown', installed: null, installedVersionCode: null, installedVersion: null,
+    availableVersion: available?.versionName ?? null, availableVersionCode: available?.versionCode ?? null,
+    checkedAt: null, error: null,
+  };
+}
+
+function installedStatus(previous, versionCode, versionName) {
+  const matchesBundled = typeof versionName === 'string' && versionName.length > 0 && versionName === previous.availableVersion;
+  if (Number.isInteger(versionCode) && Number.isInteger(previous.availableVersionCode)) {
+    if (versionCode > previous.availableVersionCode) return 'newer';
+    if (versionCode === previous.availableVersionCode || matchesBundled) return 'current';
+    return 'update_available';
+  }
+  return matchesBundled ? 'current' : 'installed';
+}
+
+export function checkedBuddyState(previous, { installed, versionCode }, at) {
+  const installedVersion = installed && previous.installedVersionCode === versionCode ? previous.installedVersion : null;
+  const status = installed ? installedStatus(previous, versionCode, installedVersion) : 'not_installed';
+  return { ...previous, installed, installedVersionCode: installed ? versionCode ?? null : null, installedVersion, status, checkedAt: at, error: null };
+}
+
+export function acknowledgedBuddyState(previous, versionName) {
+  if (typeof versionName !== 'string' || !versionName.length) {
+    return { ...previous, installed: true, status: ['unknown', 'not_installed'].includes(previous.status) ? 'installed' : previous.status };
+  }
+  const status = ['checking', 'installing'].includes(previous.status) ? previous.status
+    : installedStatus(previous, previous.installedVersionCode, versionName);
+  return { ...previous, installed: true, installedVersion: versionName, status, error: null };
+}
+
+export function confirmedSettings(ack, settings) {
+  return ack?.settingsApplied === true && ack.buddyTheme === settings.buddyTheme && ack.settingsRevision === settings.revision;
+}
+export function acceptAck(ack, pending) { return !!pending && matchesAck(ack, pending); }
+export function reconnectDelay(attempt) { return attempt > 8 ? null : Math.min(30000, 1000 * 2 ** attempt); }
+export function canRetryTransportError(code) { return code !== 'auth_rejected' && code !== 'conflict'; }
+export function channelEvidence(ack) {
+  const value = ack?.capabilities?.channelLifecycle === true ? ack.channelLifecycle : null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const result = {};
+  for (const key of ['opens', 'closes', 'errors', 'sendFailures', 'replays', 'readyChecks', 'openedAt', 'closedAt', 'firstAt']) {
+    if (Number.isSafeInteger(value[key]) && value[key] >= 0) result[key] = value[key];
+  }
+  if (['unknown', 'open', 'closed'].includes(value.state)) result.state = value.state;
+  if (['closed', 'error', 'send_failed', 'ready_timeout', 'ready_closed', 'ready_failed'].includes(value.firstReason)) result.firstReason = value.firstReason;
+  if (Number.isInteger(value.firstCode) && value.firstCode >= 0 && value.firstCode <= 65535) result.firstCode = value.firstCode;
+  for (const key of ['readySupported', 'reconnected']) if (typeof value[key] === 'boolean') result[key] = value[key];
+  return result;
+}
 
 export const DEFAULT_TIMINGS = Object.freeze({
   sample: 2000, ack: 8000, probe: 30000, connect: 55000,
@@ -56,7 +275,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   let prepareRecovery=null,deviceAfterWake=false;
   let reconnectWakeTimer=null,bridgeReconnect=false;
   const completions = createCompletionQueue({now,makeId});
-  const agent = createCodexState({now,onEvent(event, previous) {
+  const agent = createActivityTracker({now,onEvent(event, previous) {
       if (desired && !paused && state.connection !== "installing") {
         wakePolicy.observe(event, previous, {coalesce:!!wakeFlight});
         if(wakeFlight && !wakeFlight.user)wakeFlight.mode=agent.status().state;
@@ -64,7 +283,6 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         if(agent.status().activeSessions===0)cancelResponseRecovery();
       }
     }});
-  const activityIngress = createActivityIngress({now, accept: event => agent.accept(event)});
   let wakeFlight = null, wakeDeadline = null, pingDeadline = null, pingRequest = null, pingSequence = 0;
   let installExit=null,installStart=null;
   let operation = null, operationDeadline = null;
@@ -494,7 +712,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       if(event.event==='ack' && installExit && acceptAck(event.ack,installExit)){
         if(event.ack.exitReady===true){
           cancel(installStart);installExit=null;
-          installStart=schedule(startInstallTransfer,600);
+          installStart=schedule(startInstallTransfer,2000);
         }
         return;
       }
@@ -772,7 +990,6 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         cancelResponseRecovery();
         completions.clear();clearChargingRecovery();
         agent.reset();
-        activityIngress.reset();
         wakePolicy.clearEvents();
         if (wakeFlight?.session) {
           state.wake = {...state.wake, status: "cancelled"};
@@ -839,9 +1056,9 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         state.error = null;
         publish();
         if(canExit){
-          // Let the current page release its interconnect before replacing its package.
+          // Let the current page release its interconnect and finish Vela teardown before replacing its package.
           installExit={v:1,type:'snapshot',session,seq:++seq,text:'',value:0,cpu:-1,command:'exit'};
-          installStart=schedule(startInstallTransfer,2000);
+          installStart=schedule(startInstallTransfer,3000);
           write({op:'snapshot',id:installExit.seq,payload:{...installExit}});
         }else startInstallTransfer();
         installDeadline = schedule(() => {
@@ -958,11 +1175,8 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       }).catch(() => {state.error = '操作無法完成'; publish();});
       return commands;
     },
-    acceptHook(event) {
-      if (!closing) agent.accept(event);
-    },
     acceptActivity(value) {
-      return closing ? {accepted: false, code: 'unavailable'} : activityIngress.accept(value);
+      return closing ? {accepted: false, code: 'unavailable'} : agent.report(value);
     },
     activityStatus() {return agent.status();},
     reportError(message) {state.error = message; publish();},

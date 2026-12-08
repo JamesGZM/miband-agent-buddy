@@ -13,7 +13,7 @@ test('one missed ACK during an opted-in task recovers before the band activity w
     }
   }});t.after(()=>h.runtime.stop());
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
-  await h.connect();h.hook('UserPromptSubmit');await h.clock.advance(6000);
+  await h.connect();h.activity('thinking');await h.clock.advance(6000);
   const before=h.state.lastAckAt,launches=h.calls.filter(c=>c.op==='launch_buddy').length;
   drop=true;await h.clock.advance(14000);
   assert.equal(h.state.connection,'connected');

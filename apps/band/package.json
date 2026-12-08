@@ -3,7 +3,7 @@
   "version": "0.5.0",
   "private": true,
   "scripts": {
-    "build": "aiot build"
+    "build": "aiot build --drop-console true --enable-image-png8"
   },
   "devDependencies": {
     "aiot-toolkit": "2.0.5"

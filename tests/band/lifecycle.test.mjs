@@ -331,8 +331,29 @@ test('animation scheduling includes render time in the selected frame budget',()
   assert.equal(h.timers.size,1);
  }
  h.channel.onmessage({data:JSON.stringify({...base,seq:2,buddyFps:30})});
- assert.equal(h.delays.get([...h.timers][0]),1,'an over-budget frame yields instead of adding a full interval');
+ assert.equal(h.delays.get([...h.timers][0]),16,'an over-budget frame keeps a bounded yield floor instead of spinning at 1 ms or adding a full interval');
  h.page.onHide();assert.equal(h.timers.size,0);
+});
+
+test('hidden border windows skip redundant style writes and exitApp closes channel hooks',()=>{
+ const geometry=require('../../packages/buddy-shared/presentation/geometry.js');
+ const {page,channel,setTime}=harness({keepScreen:false,render:geometry.createBorderRenderer(),drawingCapabilities:{renderer:'native-border'}});
+ page.onShow();
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'hidden-border',seq:1,text:'',value:0,cpu:0,mode:'idle',activityRing:['#647FFF']})});
+ page.tick();
+ let hiddenStyleWrites=0;
+ for(const name of ['borderBodies','borderTips']){
+  const list=page[name];
+  for(let i=0;i<list.length;i++)list[i]=new Proxy(list[i],{set(item,key,value){
+   if(key==='style'||key==='borderStyle')hiddenStyleWrites++;
+   item[key]=value;return true;
+  }});
+ }
+ for(let n=1;n<=40;n++){setTime(1000+n*100);page.tick();}
+ assert.equal(hiddenStyleWrites,0,'idle hidden border windows must not rewrite CSS strings');
+ page.exitApp();
+ assert.equal(channel.onopen,null);assert.equal(channel.onclose,null);assert.equal(channel.onerror,null);
+ page.onDestroy();
 });
 
 test('band applies host-prepared colors and never passes AI counts into animation ticks',()=>{

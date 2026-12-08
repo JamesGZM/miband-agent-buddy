@@ -30,7 +30,6 @@ async function setup({activityKeepAwake=true}={}) {
     get state(){return h.states.at(-1);},
     launches:()=>h.calls.filter(c=>c.op==='launch_buddy'),
     snapshots:()=>h.calls.filter(c=>c.op==='snapshot'),
-    event(event,session='a'){h.runtime.acceptHook({event,session:session.repeat(64),at:h.clock.now()});},
     hide(){visible=false;display.hide();},silence(){responding=false;},
     hideOnNextSnapshot(){hideOnSnapshot=true;},
     deferLaunch(){defer=true;},
@@ -40,7 +39,7 @@ async function setup({activityKeepAwake=true}={}) {
 test('two simultaneous tasks update an already displayed Buddy without opening it again',async t=>{
   const h=await setup();t.after(()=>h.runtime.stop());
   const before=h.launches().length;
-  h.event('UserPromptSubmit');await h.clock.advance(1);h.event('UserPromptSubmit','b');
+  h.activity('thinking');await h.clock.advance(1);h.activity('thinking','b');
   await h.clock.advance(16000);
   assert.equal(h.state.agent.activeSessions,2);
   assert.equal(h.snapshots().at(-1).payload.activityRing.length,2);
@@ -54,9 +53,9 @@ test('two simultaneous tasks update an already displayed Buddy without opening i
 test('repeated starts coalesce display work without adding tasks or native opens',async t=>{
   const h=await setup();t.after(()=>h.runtime.stop());
   const before=h.launches().length,snapshots=h.snapshots().length;
-  for(let i=0;i<100;i++){h.event('UserPromptSubmit');await h.clock.advance(1);}
+  for(let i=0;i<100;i++){h.activity('thinking');await h.clock.advance(1);}
   await h.clock.advance(16000);
-  for(let i=0;i<4;i++){h.event('UserPromptSubmit');await h.clock.advance(11000);}
+  for(let i=0;i<4;i++){h.activity('thinking');await h.clock.advance(11000);}
   assert.equal(h.state.agent.activeSessions,1);
   assert.equal(h.launches().length,before);
   assert.ok(h.snapshots().length-snapshots<40,'a Hook burst must not become one packet per event');
@@ -64,10 +63,10 @@ test('repeated starts coalesce display work without adding tasks or native opens
 
 test('attention and one completed task update the visible aggregate without reopening',async t=>{
   const h=await setup();t.after(()=>h.runtime.stop());const before=h.launches().length;
-  h.event('UserPromptSubmit');await h.clock.advance(1);h.event('PreToolUse','b');await h.clock.advance(16000);
-  h.event('PermissionRequest');await h.clock.advance(12000);
+  h.activity('thinking');await h.clock.advance(1);h.activity('working','b');await h.clock.advance(16000);
+  h.activity('needs_user');await h.clock.advance(12000);
   assert.equal(h.state.agent.state,'attention');
-  h.event('Stop');await h.clock.advance(12000);
+  h.activity('completed');await h.clock.advance(12000);
   assert.equal(h.state.agent.activeSessions,1);assert.equal(h.state.agent.state,'working');
   assert.equal(h.snapshots().at(-1).payload.activityRing.length,1);
   assert.equal(h.launches().length,before);
@@ -75,18 +74,18 @@ test('attention and one completed task update the visible aggregate without reop
 
 test('a legitimate later turn still opens a sleeping Buddy exactly once',async t=>{
   const h=await setup({activityKeepAwake:false});t.after(()=>h.runtime.stop());
-  h.event('UserPromptSubmit');await h.clock.advance(16000);h.event('Stop');await h.clock.advance(40000);
+  h.activity('thinking');await h.clock.advance(16000);h.activity('completed');await h.clock.advance(40000);
   const before=h.launches().length;
   assert.equal(h.display.snapshot().state,'off');
-  h.event('UserPromptSubmit');await h.clock.advance(12000);
+  h.activity('thinking');await h.clock.advance(12000);
   assert.equal(h.state.agent.activeSessions,1);assert.equal(h.launches().length,before+1);
 });
 
 test('hooks during a native launch share its flight instead of queueing another launch',async t=>{
   const h=await setup();t.after(()=>h.runtime.stop());h.hide();await h.clock.advance(12000);
-  const before=h.launches().length;h.deferLaunch();h.event('UserPromptSubmit');await h.clock.advance(2000);
+  const before=h.launches().length;h.deferLaunch();h.activity('thinking');await h.clock.advance(2000);
   const launch=h.launches().at(-1);
-  for(let i=0;i<20;i++){h.event('UserPromptSubmit',i%2?'a':'b');await h.clock.advance(1);}
+  for(let i=0;i<20;i++){h.activity('thinking',i%2?'a':'b');await h.clock.advance(1);}
   h.children.at(-1).event({event:'result',id:launch.id,ok:true});
   await h.clock.advance(16000);
   assert.equal(h.launches().length,before+1);assert.equal(h.state.agent.activeSessions,2);
@@ -94,14 +93,14 @@ test('hooks during a native launch share its flight instead of queueing another 
 
 test('a foreground-to-hidden race falls back to one native open',async t=>{
   const h=await setup();t.after(()=>h.runtime.stop());const before=h.launches().length;
-  h.event('UserPromptSubmit');h.hideOnNextSnapshot();await h.clock.advance(16000);
+  h.activity('thinking');h.hideOnNextSnapshot();await h.clock.advance(16000);
   assert.equal(h.launches().length,before+1);assert.equal(h.state.wake.status,'confirmed');
 });
 
 test('unresponsive foreground receipts cannot permanently suppress a real event wake',async t=>{
   const h=await setup({activityKeepAwake:false});t.after(()=>h.runtime.stop());
   h.silence();await h.clock.advance(12000);const before=h.launches().length;
-  h.event('UserPromptSubmit');await h.clock.advance(16000);
+  h.activity('thinking');await h.clock.advance(16000);
   assert.equal(h.launches().length,before+1);
 });
 

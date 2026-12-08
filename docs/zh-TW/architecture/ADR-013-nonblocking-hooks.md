@@ -2,7 +2,7 @@
 
 [English](../../en/architecture/ADR-013-nonblocking-hooks.md) · [简体中文](../../zh-CN/architecture/ADR-013-nonblocking-hooks.md) · **繁體中文**
 
-歷史決策：原始碼安裝與 skill 分發已由 [ADR-016](ADR-016-bundled-integration.md) 取代。舊安裝腳本已移除，原 npm 命令改為輸出離線指南。下述事件合約與隱私決策仍適用。
+歷史決策：原始碼安裝、舊平台專用背景 Hook 發送器與 `/api/codex-event` 已由 [ADR-016](ADR-016-bundled-integration.md) 取代。舊安裝腳本和舊發送器均已移除，原 npm 命令改為輸出內建指南。下述非阻塞觀察與隱私邊界原則仍適用。
 
 ## 問題
 

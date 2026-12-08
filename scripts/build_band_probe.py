@@ -34,6 +34,9 @@ def main():
             prototype = prototype.replace("../src/", "../../")
             (project / 'src/pages/index/index.ux').write_text(prototype)
         shutil.copy2(ROOT / 'apps/band/package.json', project / 'package.json')
+        quickapp_config = ROOT / 'apps/band/quickapp.config.js'
+        if quickapp_config.is_file():
+            shutil.copy2(quickapp_config, project / 'quickapp.config.js')
         (project / 'node_modules').symlink_to(ROOT / 'apps/band/node_modules', target_is_directory=True)
         manifest = json.loads((project / 'src/manifest.json').read_text())
         if args.capsule_border:
