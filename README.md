@@ -113,10 +113,10 @@ Ordinary ChatGPT and Claude chats do not currently provide automatic task synchr
 
 ## Known issues
 
-- The band can disconnect from the Mac during use.
-- The band has occasionally been reported to freeze and then restart.
+- **Vela foreground reclamation during extended keep-awake**: Xiaomi Vela enforces strict wearable memory and power management and does not guarantee permanent foreground residency. During long keep-awake sessions, the band may return to the watch face and dim while Bluetooth stays connected; the desktop app then briefly shows "Waking Buddy…" (~10–15 s) while automatically relaunching Buddy.
+- **Bluetooth disconnects**: The band can occasionally disconnect from the Mac during use; the runtime retries automatically with bounded backoff.
 
-The triggers are still unknown. See [testing and limitations](docs/en/testing.md#current-limitations).
+Earlier reports of freezes, reinstall restarts and unbounded transport stalls were mitigated in Desktop **0.7.11** and Buddy **0.5.22**. See [testing and limitations](docs/en/testing.md#current-limitations) if you still encounter a band restart.
 
 ## Release notes
 
