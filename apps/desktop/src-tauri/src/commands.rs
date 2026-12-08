@@ -33,6 +33,7 @@ pub async fn get_state(
     let mut view =
         serde_json::to_value(services::view(&s, autostart)).map_err(|_| "狀態編碼失敗")?;
     view["appVersion"] = json!(env!("CARGO_PKG_VERSION"));
+    view["platform"] = json!(std::env::consts::OS);
     view["integration"] = crate::integration::config();
     view["desktopUpdate"] = crate::updater::view(&app);
     Ok(view)
@@ -95,7 +96,7 @@ pub async fn action(
         return result;
     }
     let shared = state.inner().clone();
-    let (logout, relabel, language) = tauri::async_runtime::spawn_blocking(move || {
+    let (logout, relabel, language, appearance) = tauri::async_runtime::spawn_blocking(move || {
         let mut s = shared.lock().map_err(|_| "狀態不可用".to_string())?;
         if s.busy {
             return Err("請等待目前操作完成".into());
@@ -104,12 +105,14 @@ pub async fn action(
         let relabel = matches!(action, Action::Preferences(_));
         services::perform(&mut s, action)?;
         let language = s.prefs.language.clone();
-        Ok::<_, String>((logout, relabel, language))
+        let appearance = s.prefs.appearance.clone();
+        Ok::<_, String>((logout, relabel, language, appearance))
     })
     .await
     .map_err(|_| "操作執行失敗".to_string())??;
     if relabel {
         crate::app::apply_language(&app, &language);
+        crate::app::apply_window_theme(&app, &appearance);
     }
     if logout {
         if let Some(w) = app.get_webview_window("xiaomi-login") {

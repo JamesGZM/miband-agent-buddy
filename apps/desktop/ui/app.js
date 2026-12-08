@@ -145,6 +145,12 @@ const operationProgress = {
 };
 const linkReady = () =>
   ["connected", "waiting", "standby"].includes(state.runtime.connection);
+function resolvePlatform() {
+  if (state.platform === "windows" || state.platform === "macos") return state.platform;
+  const hint = `${globalThis.navigator?.userAgentData?.platform || ""} ${globalThis.navigator?.platform || ""} ${globalThis.navigator?.userAgent || ""}`.toLowerCase();
+  return hint.includes("win") ? "windows" : "macos";
+}
+const isWindows = () => resolvePlatform() === "windows";
 const operation = () => state.runtime.operation || null;
 const operationActive = () =>
   ["waking", "applying"].includes(operation()?.status);
@@ -390,7 +396,12 @@ function accountPage() {
     return (
       group(
         t("小米帳號"),
-        row(t("小米帳號已登入"), t("認證存放在這台 Mac 的 App 私有資料目錄。")) +
+        row(
+          t("小米帳號已登入"),
+          isWindows()
+            ? t("認證存放在這台電腦的 App 私有資料目錄。")
+            : t("認證存放在這台 Mac 的 App 私有資料目錄。"),
+        ) +
           row(t("服務地區"), "", `<span class="value">${escape(state.region)}</span>`) +
           row(t("手環數量"), "", `<span class="value">${state.devices.length}</span>`),
       ) +
@@ -431,7 +442,12 @@ function settingsPage() {
   const update = state.desktopUpdate || {},
     updateView = desktopUpdateView(update);
   const updateDetail = [t(updateView.label), update.latestVersion ? t("最新版本 {version}", { version: escape(update.latestVersion) }) : ""].filter(Boolean).join(" · ");
-  const updateControls = `<div class="button-pair">${actionButton(t("檢查更新"), "check_update", "", "", !updateView.canCheck)}${updateView.canDownload ? actionButton(t("下載更新"), "download_update", "", "primary") : ""}${updateView.canInstall ? actionButton(t("安裝並重新啟動"), "install_update", "", "primary") : ""}</div>`;
+  const updateButtons = [
+    updateView.supported ? actionButton(t("檢查更新"), "check_update", "", "", !updateView.canCheck) : "",
+    updateView.canDownload ? actionButton(t("下載更新"), "download_update", "", "primary") : "",
+    updateView.canInstall ? actionButton(t("安裝並重新啟動"), "install_update", "", "primary") : "",
+  ].filter(Boolean).join("");
+  const updateControls = updateButtons ? `<div class="button-pair">${updateButtons}</div>` : "";
   const version = escape(state.appVersion || update.currentVersion || "—");
   const versionButton = `<button class="version-button" data-action="update_details" aria-expanded="${updateExpanded}" aria-controls="desktop-update" aria-label="${t(updateView.hasUpdate ? "版本 {version}，有可用更新" : "版本 {version}，檢查更新", { version })}">${version}${updateView.hasUpdate ? '<span class="update-dot" aria-hidden="true"></span>' : ""}${["checking", "downloading"].includes(update.status) ? spinner : ""}</button>`;
   const updatePanel = updateExpanded ? `<div id="desktop-update" class="update-panel" role="region" aria-label="${t("版本更新")}"><p role="status">${updateDetail}</p>${updateView.progress !== null ? `<progress class="progress" max="100" value="${updateView.progress}" aria-label="${t("下載進度")}"></progress>` : ""}<div class="update-actions">${updateControls}${update.releaseUrl ? actionButton(t("版本說明"), "open_release") : ""}</div></div>` : "";
@@ -488,15 +504,27 @@ function settingsPage() {
             p.appearance,
           )}</select>`,
         ),
-      t("只影響 Mac 介面，不影響手環主題。"),
+      isWindows()
+        ? t("只影響電腦介面，不影響手環主題。")
+        : t("只影響 Mac 介面，不影響手環主題。"),
     ) +
     group(
       t("執行與同步"),
-      row(t("登入 Mac 時啟動"), "", toggle("autostart", state.autostart, t("登入 Mac 時啟動"))) +
+      row(
+        isWindows() ? t("登入系統時啟動") : t("登入 Mac 時啟動"),
+        "",
+        toggle(
+          "autostart",
+          state.autostart,
+          isWindows() ? t("登入系統時啟動") : t("登入 Mac 時啟動"),
+        ),
+      ) +
         row(t("關閉視窗後繼續同步"), "", toggle("background", p.background, t("關閉視窗後繼續同步"))) +
         row(
           t("活動同步"),
-          t("同步 AI 狀態與 Mac 資源用量，並在任務事件發生時喚醒手環。"),
+          isWindows()
+            ? t("同步 AI 狀態與電腦資源用量，並在任務事件發生時喚醒手環。")
+            : t("同步 AI 狀態與 Mac 資源用量，並在任務事件發生時喚醒手環。"),
           toggle("activity-sync", p.syncEnabled ?? !r.paused, t("活動同步"), "pause"),
         ) +
         row(
@@ -563,6 +591,13 @@ function settingsPage() {
 }
 function applyChrome() {
   const p = state.preferences;
+  const platform = resolvePlatform();
+  document.documentElement.dataset.platform = platform;
+  if (platform === "windows") {
+    document.querySelectorAll?.("[data-tauri-drag-region]")?.forEach((node) => {
+      node.removeAttribute("data-tauri-drag-region");
+    });
+  }
   document.documentElement.lang = setLanguage(
     resolveLanguage(p.language, globalThis.navigator?.languages),
   );
@@ -804,6 +839,7 @@ async function readState() {
       op?.id,
       op?.status,
       state.autostart,
+      state.platform,
       state.appVersion,
       state.desktopUpdate,
       refreshingSince,
@@ -827,7 +863,7 @@ async function readState() {
 }
 async function perform(op, value, success = "") {
   if (!bridge.available) {
-    toast.show("error", t("請在 Mac App 中操作"));
+    toast.show("error", isWindows() ? t("請在桌面 App 中操作") : t("請在 Mac App 中操作"));
     return;
   }
   const region = $("#region")?.value || state.region || "cn";

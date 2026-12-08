@@ -34,18 +34,18 @@ function rasterPixel(operations,x,y) {
 }
 function harness(t, {imagesReady = true} = {}) {
   let time=0, paints=0, present=true, next=1;
-  const timers=new Map(), frames=new Map(), listeners=new Map(), images=[], texts=[], layers=[],rectangles=[],arcs=[];
+  const timers=new Map(), frames=new Map(), listeners=new Map(), images=[], texts=[], fonts=[], layers=[],rectangles=[],arcs=[];
   const state={theme:'chatgpt',online:true,bandPage:0,powerSaving:false,buddyFps:30,runtime:{agent:{state:'thinking',sessionCounts:{thinking:2,working:0,attention:0}}}};
   const operations=[];let path=[],pathArc=null,radius=0,clip=null,clipPath=null;const saves=[];
   function box(){const xs=path.map(p=>p[0]),ys=path.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),radius];}
-  const context={clearRect(){paints++;layers.length=0;texts.length=0;rectangles.length=0;arcs.length=0;operations.length=0;},
+  const context={clearRect(){paints++;layers.length=0;texts.length=0;fonts.length=0;rectangles.length=0;arcs.length=0;operations.length=0;},
    fillRect(...args){layers.push(this.fillStyle);rectangles.push(args);operations.push({kind:'fill',box:[...args,0],color:this.fillStyle});},
    save(){saves.push(clip);},restore(){clip=saves.pop();},rect(...args){clipPath=args;},clip(){clip=clipPath;},
    beginPath(){path=[];pathArc=null;radius=0;clipPath=null;},moveTo(x,y){path.push([x,y]);},lineTo(x,y){path.push([x,y]);},
    arcTo(x1,y1,x2,y2,r){path.push([x1,y1],[x2,y2]);radius=r;},closePath(){},
    arc(...args){arcs.push(args);pathArc=args;},
    stroke(){layers.push(this.strokeStyle);operations.push({kind:pathArc?'arc':'border',arc:pathArc,box:pathArc?null:box(),width:this.lineWidth,color:this.strokeStyle,clip});},
-   fill(){layers.push(this.fillStyle);operations.push({kind:'fill',box:box(),color:this.fillStyle});},fillText(text){texts.push(text);}};
+   fill(){layers.push(this.fillStyle);operations.push({kind:'fill',box:box(),color:this.fillStyle});},fillText(text){texts.push(text);fonts.push(this.font);}};
   const canvas={dataset:{},getContext:()=>context};
   const loading={hidden:false}, error={hidden:true};
   const doc={hidden:false,querySelector:selector=>!present?null:selector==='#band'?canvas:selector==='#preview-loading'?loading:selector==='#preview-error'?error:null,
@@ -60,7 +60,7 @@ function harness(t, {imagesReady = true} = {}) {
   function frameAt(at){time=at;const batch=[...frames.values()];frames.clear();for(const fn of batch)fn(time);}
   function timersAt(at){time=at;for(const [id,timer] of [...timers])if(timer.at<=time){timers.delete(id);timer.fn();}}
   const load=image=>{image.complete=true;image.naturalWidth=192;image.onload?.();};
-  return {preview,state,doc,listeners,frames,timers,images,texts,layers,rectangles,arcs,frameAt,timersAt,canvas,loading,error,load,
+  return {preview,state,doc,listeners,frames,timers,images,texts,fonts,layers,rectangles,arcs,frameAt,timersAt,canvas,loading,error,load,
     pixel:(x,y)=>rasterPixel(operations,x,y),get paints(){return paints;},setTime(value){time=value;},setPresent(value){present=value;}};
 }
 
@@ -93,6 +93,7 @@ test('resource page preserves the three capsule tracks and original numbers',t=>
  const h=harness(t);h.state.bandPage=1;h.state.runtime.lastAckAt=1;
  h.state.runtime.metrics={sampledAt:1,cpu:42,memory:{usedBytes:8*2**30,totalBytes:16*2**30,percent:50},disk:{usedBytes:60e9,totalBytes:100e9,percent:60}};
  h.preview.draw();assert.ok(h.texts.includes('42%'));assert.ok(h.texts.includes('DISK'));assert.ok(h.texts.includes('MEM'));assert.ok(h.texts.includes('TOTAL LOAD'));
+ assert.ok(h.fonts.every(font => font.includes('"Segoe UI"') && font.includes('sans-serif')));
  assert.deepEqual(h.arcs.map(a=>a[2]),[87,74,61]);assert.ok(h.layers.lastIndexOf('#192126')<h.layers.indexOf('#647FFF'));assert.ok(h.texts.some(v=>v.endsWith(' GiB')));assert.ok(h.layers.includes('#78EDFF'));assert.ok(h.layers.includes('#192126'));assert.equal(h.images.length,0);
  h.state.online=false;h.preview.draw();assert.ok(h.texts.includes('—'));assert.ok(!h.texts.includes('42%'));
 });

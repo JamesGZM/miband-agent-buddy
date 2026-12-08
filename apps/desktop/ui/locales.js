@@ -420,6 +420,15 @@ const pairs = [
   ["清除活動", "清除活动", "Clear activity"],
   ["活動狀態已重設", "活动状态已重置", "Activity status reset"],
   ["超過 15 分鐘沒有事件會提示狀態待確認，長任務仍保持亮屏。若任務已停止但沒有結束事件，可在設定中清除活動。", "超过 15 分钟没有事件会提示状态待确认，长任务仍保持亮屏。若任务已停止但没有结束事件，可在设置中清除活动。", "After 15 minutes without events, a status warning appears while long tasks keep the display on. Clear activity in Settings if a stopped task did not send an end event."],
+  ["連接手環，查看 AI 任務狀態與電腦資源用量。", "连接手环，查看 AI 任务状态与电脑资源用量。", "Connect your band to see AI activity and computer resource usage."],
+  ["回到此頁，點按你的手環旁的「連線」，再確認手環與電腦的配對提示。", "回到此页，点击你的手环旁的「连接」，再确认手环与电脑的配对提示。", "Return here and click Connect beside your band, then confirm pairing on the band and your computer."],
+  ["日常重新連線不需要再次配對。若連不上，請先中斷其他 App 與手環的連線，並保持手環靠近電腦。", "日常重新连接不需要再次配对。若连不上，请先断开其他 App 与手环的连接，并保持手环靠近电脑。", "Routine reconnections do not need pairing again. If connecting fails, disconnect other apps from the band and keep it close to your computer."],
+  ["手環已準備好。接入 AI 可顯示任務進度，也可以先使用 Buddy 查看電腦資源。", "手环已准备好。接入 AI 可显示任务进度，也可以先使用 Buddy 查看电脑资源。", "Your band is ready. Connect an AI to display task progress, or start with computer resource usage in Buddy."],
+  ["認證存放在這台電腦的 App 私有資料目錄。", "认证保存在这台电脑的 App 私有数据目录。", "Credentials are stored in this app's private data folder on this computer."],
+  ["只影響電腦介面，不影響手環主題。", "只影响电脑界面，不影响手环主题。", "Only affects the desktop app, not the band theme."],
+  ["登入系統時啟動", "登录系统时启动", "Open at login"],
+  ["同步 AI 狀態與電腦資源用量，並在任務事件發生時喚醒手環。", "同步 AI 状态与电脑资源用量，并在任务事件发生时唤醒手环。", "Sync AI activity and computer resource usage, and wake the band for task events."],
+  ["請在桌面 App 中操作", "请在桌面 App 中操作", "Please use the desktop app"],
 ];
 
 export const catalogs = {

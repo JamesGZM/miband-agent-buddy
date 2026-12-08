@@ -209,14 +209,74 @@ pub fn apply_language(app: &AppHandle, _choice: &str) {
     refresh_tray_now(app);
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn resolve_window_theme(appearance: &str) -> Option<tauri::Theme> {
+    match appearance {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    }
+}
+
+/// Syncs the native Windows title bar theme with the app's appearance setting.
+pub fn apply_window_theme(app: &AppHandle, appearance: &str) {
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_theme(resolve_window_theme(appearance));
+    }
+    #[cfg(not(windows))]
+    let _ = (app, appearance);
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn fit_window_height(desired: f64, min_height: f64, work_area_height: f64) -> Option<f64> {
+    const CHROME_MARGIN: f64 = 48.0;
+    if !work_area_height.is_finite() || work_area_height <= CHROME_MARGIN {
+        return None;
+    }
+    let available = (work_area_height - CHROME_MARGIN).max(min_height);
+    (available < desired).then_some(available.floor())
+}
+
+/// Keeps the initial Windows window above the taskbar on high-DPI laptop screens (e.g. 1080p @ 150%).
+fn clamp_initial_window_height(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        if let (Ok(Some(monitor)), Ok(size), Ok(scale)) = (
+            window.current_monitor(),
+            window.inner_size(),
+            window.scale_factor(),
+        ) {
+            if scale > 0.0 {
+                let monitor_scale = monitor.scale_factor();
+                let logical_width = f64::from(size.width) / scale;
+                let logical_height = f64::from(size.height) / scale;
+                let work_height = f64::from(monitor.work_area().size.height)
+                    / if monitor_scale > 0.0 { monitor_scale } else { scale };
+                if let Some(target_height) = fit_window_height(logical_height, 560.0, work_height) {
+                    let _ = window.set_size(tauri::LogicalSize::new(logical_width, target_height));
+                    let _ = window.center();
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            show_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -247,7 +307,12 @@ pub fn run() {
             });
             let autostart = app.autolaunch().is_enabled().unwrap_or(false);
             app.manage(crate::commands::AutostartCache(AtomicBool::new(autostart)));
-            let language = shared.lock().unwrap().prefs.language.clone();
+            let (language, appearance) = {
+                let s = shared.lock().unwrap();
+                (s.prefs.language.clone(), s.prefs.appearance.clone())
+            };
+            apply_window_theme(app.handle(), &appearance);
+            clamp_initial_window_height(app.handle());
             runtime::start(shared, app.handle().clone());
             let labels = i18n::labels(i18n::current(&language));
             let status =
@@ -281,20 +346,20 @@ pub fn run() {
                 disconnect: disconnect.clone(),
                 quit: quit.clone(),
             });
+            #[cfg(target_os = "macos")]
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .expect("tray template icon");
-            TrayIconBuilder::new()
+            #[cfg(not(target_os = "macos"))]
+            let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-windows.png"))
+                .expect("tray windows icon");
+            let tray_builder = TrayIconBuilder::new()
                 .icon(tray_icon)
-                .icon_as_template(true)
+                .tooltip("MiBand Agent Buddy")
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
-                .show_menu_on_left_click(true)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
+                    "open" => show_main_window(app),
                     "quit" => app.exit(0),
                     "wake" => {
                         let state = app.state::<Shared>();
@@ -319,8 +384,19 @@ pub fn run() {
                         refresh_tray_now(app);
                     }
                     _ => {}
-                })
-                .build(app)?;
+                });
+            #[cfg(not(target_os = "macos"))]
+            let tray_builder = tray_builder.on_tray_icon_event(|tray, event| {
+                if let tauri::tray::TrayIconEvent::Click {
+                    button: tauri::tray::MouseButton::Left,
+                    button_state: tauri::tray::MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window(tray.app_handle());
+                }
+            });
+            tray_builder.build(app)?;
             refresh_tray_now(app.handle());
             if std::env::args().any(|a| a == "--background") {
                 if let Some(w) = app.get_webview_window("main") {
@@ -353,11 +429,7 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                show_main_window(app);
             }
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<Shared>();
@@ -369,7 +441,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{band_ready, battery_percent, connection_key, tray_signature};
+    use super::{
+        band_ready, battery_percent, connection_key, fit_window_height, resolve_window_theme,
+        tray_signature,
+    };
     use crate::{
         domain::Preferences,
         protocol::{Connection, RuntimeState},
@@ -428,5 +503,22 @@ mod tests {
         assert!(linked.contains(connection_key(Connection::Connected)));
         s.runtime.paused = true;
         assert_ne!(linked, tray_signature(&s));
+    }
+
+    #[test]
+    fn window_theme_maps_appearance_choices() {
+        assert_eq!(resolve_window_theme("dark"), Some(tauri::Theme::Dark));
+        assert_eq!(resolve_window_theme("light"), Some(tauri::Theme::Light));
+        assert_eq!(resolve_window_theme("system"), None);
+        assert_eq!(resolve_window_theme("unknown"), None);
+    }
+
+    #[test]
+    fn initial_window_height_clamps_only_when_work_area_is_tight() {
+        assert_eq!(fit_window_height(680.0, 560.0, 1040.0), None);
+        assert_eq!(fit_window_height(680.0, 560.0, 728.0), None);
+        assert_eq!(fit_window_height(680.0, 560.0, 672.0), Some(624.0));
+        assert_eq!(fit_window_height(680.0, 560.0, 580.0), Some(560.0));
+        assert_eq!(fit_window_height(680.0, 560.0, 0.0), None);
     }
 }

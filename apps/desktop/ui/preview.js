@@ -139,7 +139,7 @@ export function startPreview(getState, {
     for(const cell of next.shapes.glyphs||[])rectangle({...cell,left:cell.left+next.shapes.glyphLeft,radius:0,color:next.shapes.glyphColor});
     for (const text of next.texts) {
       ctx.textAlign = "center"; ctx.textBaseline="middle"; ctx.fillStyle = text.color;
-      ctx.font = `${text.size}px -apple-system`;
+      ctx.font = `${text.size}px -apple-system, "Segoe UI", sans-serif`;
       ctx.fillText(text.text, text.x, text.y);
     }
     canvas.dataset.previewReady = "true";

@@ -51,4 +51,8 @@ test('desktop install is only offered for a verified installable package', () =>
   assert.equal(desktopUpdateView({status:'downloading',progress:40}).canCheck, false);
   assert.equal(desktopUpdateView({status:'downloading',progress:140}).progress, 100);
   assert.equal(desktopUpdateView({status:'unpublished'}).canDownload, false);
+  const unsupported = desktopUpdateView({status:'error',error:'platform_unsupported'});
+  assert.equal(unsupported.supported, false);
+  assert.equal(unsupported.canCheck, false);
+  assert.equal(unsupported.hasUpdate, false);
 });

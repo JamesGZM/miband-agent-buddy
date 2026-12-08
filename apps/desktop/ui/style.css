@@ -1,6 +1,6 @@
 :root,
 [data-theme="claude"] {
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif;
   /* Claude light: warm paper */
   --bg: #f4efe6;
   --sidebar: #ebe4d8;
@@ -182,8 +182,8 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  color: #6e6e73;
-  background: #f5f5f7;
+  color: var(--muted, #7a6a58);
+  background: var(--bg, #f4efe6);
 }
 #startup p {
   margin: 0;
@@ -194,9 +194,9 @@ input:focus-visible {
   border-radius: 14px;
 }
 @media (prefers-color-scheme: dark) {
-  [data-loading="true"] #startup {
-    color: #98989d;
-    background: #1e1e1e;
+  [data-loading="true"]:not([data-dark]) #startup {
+    color: #a89886;
+    background: #1c1915;
   }
 }
 
@@ -1137,3 +1137,95 @@ input.number {
 .brightness-control input { width: 150px; accent-color: var(--accent); }
 .brightness-control output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
 .battery .charging-label { white-space: nowrap; }
+
+/* Windows uses a native title bar and WebView2 (Chromium); adapt chrome, fonts, scrollbars and controls without altering macOS. */
+[data-platform="windows"] {
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-synthesis: weight;
+  scrollbar-gutter: stable;
+}
+[data-platform="windows"]:lang(zh-Hant) {
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+}
+:where([data-platform="windows"])::-webkit-scrollbar,
+:where([data-platform="windows"]) ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:where([data-platform="windows"])::-webkit-scrollbar-track,
+:where([data-platform="windows"]) ::-webkit-scrollbar-track {
+  background: transparent;
+}
+:where([data-platform="windows"])::-webkit-scrollbar-thumb,
+:where([data-platform="windows"]) ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+:where([data-platform="windows"])::-webkit-scrollbar-thumb:hover,
+:where([data-platform="windows"]) ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 38%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+:where([data-platform="windows"])::-webkit-scrollbar-corner,
+:where([data-platform="windows"]) ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+[data-platform="windows"] .titlebar {
+  height: 14px;
+}
+[data-platform="windows"] .brand {
+  padding: 2px 6px 14px;
+}
+[data-platform="windows"] .nav {
+  height: 32px;
+}
+[data-platform="windows"] header {
+  height: 48px;
+}
+:where([data-platform="windows"]) .button {
+  height: 28px;
+  padding: 0 12px;
+}
+:where([data-platform="windows"]) input.number {
+  height: 28px;
+  padding: 0 8px;
+}
+:where([data-platform="windows"]) select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 26px 0 9px;
+  background-color: var(--control);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 13px) 50%,
+    calc(100% - 9px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+[data-platform="windows"] .welcome-account select {
+  padding: 0 32px 0 12px;
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 12px) 50%;
+}
+[data-platform="windows"] select option {
+  background: var(--surface);
+  color: var(--text);
+}
+:where([data-platform="windows"]) select:disabled {
+  opacity: 0.55;
+}
+[data-platform="windows"] .segments button {
+  height: 26px;
+}
+@media (max-width: 800px) {
+  [data-platform="windows"] header {
+    padding-left: 20px;
+  }
+}

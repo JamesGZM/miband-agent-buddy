@@ -33,7 +33,8 @@ export function desktopUpdateView(update = {}) {
   const status = update.status || "idle";
   return {
     label: status === "error" || status === "ready" && update.error ? errors[update.error] || labels.error : labels[status] || labels.error,
-    canCheck: !["checking", "downloading", "installing"].includes(status),
+    canCheck: !["checking", "downloading", "installing"].includes(status) && update.error !== "platform_unsupported",
+    supported: update.error !== "platform_unsupported",
     canDownload: status === "available",
     canInstall: status === "ready" && update.canInstall === true,
     hasUpdate: ["available", "downloading", "ready"].includes(status),

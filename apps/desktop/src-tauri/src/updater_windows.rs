@@ -6,10 +6,13 @@ use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWN
 #[derive(Default)]
 pub struct UpdateCache;
 
+const WINDOWS_RELEASE_URL: &str =
+    "https://github.com/JamesGZM/miband-agent-buddy/actions/workflows/windows.yml";
+
 pub fn view(_: &tauri::AppHandle) -> Value {
     json!({"status":"error","currentVersion":env!("CARGO_PKG_VERSION"),
         "latestVersion":null,"progress":0,"error":"platform_unsupported",
-        "releaseUrl":null,"canInstall":false})
+        "releaseUrl":WINDOWS_RELEASE_URL,"canInstall":false})
 }
 pub fn check(_: tauri::AppHandle) -> Result<(), String> {
     Err("platform_unsupported".into())
@@ -44,5 +47,5 @@ pub fn open_project() -> Result<(), String> {
     open("https://github.com/JamesGZM/miband-agent-buddy")
 }
 pub fn open_release(_: &tauri::AppHandle) -> Result<(), String> {
-    open("https://github.com/JamesGZM/miband-agent-buddy/actions/workflows/windows.yml")
+    open(WINDOWS_RELEASE_URL)
 }

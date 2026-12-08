@@ -13,6 +13,7 @@ with Image.open(root/'apps/desktop/artwork/app-icon.png') as source:
 icon.resize((1024,1024),Image.Resampling.LANCZOS).save(icons/'icon.png')
 icon.save(icons/'icon.ico',format='ICO',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
 icon.resize((64,64),Image.Resampling.LANCZOS).save(assets/'app-icon.png')
+icon.resize((64,64),Image.Resampling.LANCZOS).save(icons/'tray-windows.png')
 # Template artwork uses alpha only: macOS supplies the light/dark menu-bar color.
 scale=4
 tray=Image.new('RGBA',(32*scale,32*scale),(0,0,0,0));td=ImageDraw.Draw(tray)

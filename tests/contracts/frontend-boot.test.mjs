@@ -32,9 +32,10 @@ test('actual frontend boots, refreshes native state and renders every existing p
   const firstState = new Promise((resolve, reject) => {failInitialState = reject;});
   let firstRead = true;
   let nextStateRead = null, nextAction = null, failAction = false;
+  const dragRegions = [{removed: false, removeAttribute(name) { if (name === 'data-tauri-drag-region') this.removed = true; }}];
   const globals = {
     navigator: {languages: ['zh-Hant'], clipboard: {writeText: async text => {copies.push(text);}}},
-    document:{querySelector:node,documentElement:{dataset:{}},activeElement:null,hidden:false,
+    document:{querySelector:node,querySelectorAll:selector => selector === '[data-tauri-drag-region]' ? dragRegions : [],documentElement:{dataset:{}},activeElement:null,hidden:false,
       addEventListener:(event,fn)=>handlers.set(event,fn)},
     window:{addEventListener() {}},
     __TAURI__:{core:{invoke:async (command,args)=>{
@@ -586,6 +587,22 @@ test('actual frontend boots, refreshes native state and renders every existing p
   await settle();
   assert.deepEqual(calls.filter(([command,args]) => command === 'action' && args.operation === 'reset_activity').at(-1), ['action', {operation:'reset_activity',value:null}]);
   assert.equal(node('#toast').textContent, '任务显示已重置');
+  assert.equal(globalThis.document.documentElement.dataset.platform, 'macos');
+  assert.equal(dragRegions[0].removed, false);
+  state.platform = 'windows';
+  state.desktopUpdate = {status:'error',currentVersion:'0.7.11',error:'platform_unsupported',releaseUrl:'https://github.com/JamesGZM/miband-agent-buddy/actions/workflows/windows.yml',canInstall:false};
+  await refresh();
+  assert.equal(globalThis.document.documentElement.dataset.platform, 'windows');
+  assert.equal(dragRegions[0].removed, true);
+  assert.match(node('#content').innerHTML, /只影响电脑界面/);
+  assert.match(node('#content').innerHTML, /登录系统时启动/);
+  assert.doesNotMatch(node('#content').innerHTML, /Mac 界面|登录 Mac/);
+  click({action:'update_details'});
+  assert.doesNotMatch(node('#content').innerHTML, /data-action="check_update"/);
+  assert.match(node('#content').innerHTML, /data-action="open_release"/);
+  click({page:'account'});
+  assert.match(node('#content').innerHTML, /这台电脑的 App 私有数据目录/);
+  assert.doesNotMatch(node('#content').innerHTML, /这台 Mac/);
 });
 
 test('narrow windows collapse the sidebar into an icon rail', () => {
@@ -600,4 +617,17 @@ test('narrow windows collapse the sidebar into an icon rail', () => {
   assert.deepEqual([window.titleBarStyle, window.hiddenTitle, window.minWidth], ['Overlay', true, 720]);
   // The default window must open with the full sidebar, not the narrow rail.
   assert.ok(window.width > 800);
+});
+
+test('Windows UI styling keeps macOS Overlay untouched while adapting native title bar chrome, fonts, scrollbars and controls', () => {
+  const css = readFileSync(new URL('../../apps/desktop/ui/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\[data-platform="windows"\] \{\s*font-family: "Segoe UI Variable", "Segoe UI"/);
+  assert.match(css, /\[data-platform="windows"\] \{[\s\S]*font-synthesis: weight;/);
+  assert.doesNotMatch(css, /\[data-platform="windows"\][^}]*scrollbar-(?:width|color):/);
+  assert.match(css, /:where\(\[data-platform="windows"\]\)::-webkit-scrollbar,\s*:where\(\[data-platform="windows"\]\) ::-webkit-scrollbar \{/);
+  assert.match(css, /\[data-platform="windows"\] \.titlebar \{\s*height: 14px;/);
+  assert.match(css, /:where\(\[data-platform="windows"\]\) \.button \{\s*height: 28px;/);
+  assert.match(css, /:where\(\[data-platform="windows"\]\) select \{[\s\S]*appearance: none;/);
+  assert.doesNotMatch(css, /:where\(\[data-platform="windows"\]\) select \{[^}]*line-height:/);
+  assert.match(css, /\[data-platform="windows"\] select option \{[\s\S]*background: var\(--surface\);/);
 });
