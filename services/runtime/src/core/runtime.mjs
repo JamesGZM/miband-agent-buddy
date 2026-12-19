@@ -159,6 +159,10 @@ export function createCompletionQueue({ now, makeId }) {
     acknowledge(receipt) {
       if (flight && receipt?.id === flight.id && TERMINAL.has(receipt.status)) flight = null;
     },
+    hasPending() {
+      expire();
+      return !!(flight || waiting.length);
+    },
     clear() { waiting = []; flight = null; },
   };
 }
@@ -231,8 +235,24 @@ export function channelEvidence(ack) {
 export const DEFAULT_TIMINGS = Object.freeze({
   sample: 2000, ack: 8000, probe: 30000, connect: 55000,
   wake: 15000, launch: 1000, failedSend: 10000, install: 310000,
-  cooldown: 10000, ttl: 60000, operation: 25000, device: 300000, battery: 5000, buddy: 30000, probeRetry: 5000, charging: 2000,
+  cooldown: 10000, ttl: 60000, operation: 25000, device: 300000, battery: 5000, batterySteady: 30000, hiddenIdle: 8000, buddy: 30000, probeRetry: 5000, charging: 2000,
 });
+const COMPACT_ACK_STICKY = [
+  'appVersion', 'capabilities', 'exitReady', 'pageLifecycle', 'keepDiagnostics',
+  'channelLifecycle', 'brightness', 'powerSaving', 'buddyFps', 'bandBrightness',
+  'bandAutoBrightness', 'completionVibration', 'completionVibrationMode',
+];
+function mergeCompactAck(ack, previous) {
+  if (!previous || previous.session !== ack.session || previous.capabilities?.compactAck !== true) return ack;
+  const merged = { ...ack };
+  for (const key of COMPACT_ACK_STICKY) {
+    if (merged[key] === undefined && previous[key] !== undefined) merged[key] = previous[key];
+  }
+  if (merged.drawing && previous.drawing?.capabilities && merged.drawing.capabilities === undefined) {
+    merged.drawing = { ...merged.drawing, capabilities: previous.drawing.capabilities };
+  }
+  return merged;
+}
 export function installationTimeout(sizeBytes) {
   if (!Number.isInteger(sizeBytes) || sizeBytes < 0 || sizeBytes >= 16 * 1024 * 1024) return DEFAULT_TIMINGS.install;
   // Match native install_timeout, with ten seconds to receive its final result.
@@ -270,7 +290,8 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   let commands = Promise.resolve(), stopping = null;
   const wakePolicy = createWakePolicy({now, cooldown: timings.cooldown, ttl: timings.ttl});
   const batteryAlert=createBatteryAlert();
-  let batteryAt=0,batteryDevice=null,chargingKnown=null,chargingTimer=null,probeFailures=0,buddyDisplayed=false,unresponsive=false;
+  let batteryAt=0,batteryPolled=false,batteryDevice=null,chargingKnown=null,chargingTimer=null,probeFailures=0,buddyDisplayed=false,unresponsive=false;
+  let lastSnapshotAt=0;
   let responseRecoveryTimer=null,responseRecoveryAttempted=false;
   let prepareRecovery=null,deviceAfterWake=false;
   let reconnectWakeTimer=null,bridgeReconnect=false;
@@ -280,7 +301,15 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         wakePolicy.observe(event, previous, {coalesce:!!wakeFlight});
         if(wakeFlight && !wakeFlight.user)wakeFlight.mode=agent.status().state;
         completions.observe(event,previous,settings.completionVibration);
-        if(agent.status().activeSessions===0)cancelResponseRecovery();
+        if(agent.status().activeSessions===0){
+          cancelResponseRecovery();
+          if(ACTIVE_MODES.has(previous?.mode) && LINK_READY.includes(state.connection) &&
+            (ACTIVE_MODES.has(state.ack?.mode) || state.ack?.wakeDisplay?.active===true)){
+            // Push the active->idle transition promptly instead of waiting behind a 30 s standby probe backoff.
+            retryAt=Math.min(retryAt,now());
+            unresponsive=false;
+          }
+        }
       }
     }});
   let wakeFlight = null, wakeDeadline = null, pingDeadline = null, pingRequest = null, pingSequence = 0;
@@ -556,6 +585,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   async function stop() {
     deviceAfterWake=false;
     bridgeReconnect=false;
+    batteryPolled=false;lastSnapshotAt=0;
     cancelResponseRecovery();
     completions.clear();clearChargingRecovery();buddyDisplayed=false;
     diagnose('stopped');
@@ -612,8 +642,8 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       onError: handleError,
       onClose: handleClose,
     });
-    transport = child;probeFailures=0;unresponsive=false;
-    diagnostics.starts++; diagnose('opening');
+    transport = child;probeFailures=0;unresponsive=false;batteryPolled=false;lastSnapshotAt=0;
+    diagnostics.starts++; diagnostics.channelLifecycle=null; diagnose('opening');
     session = makeId();
     seq = 0;
     clearPending();
@@ -626,6 +656,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     clearBuddyCheck();
     capabilities = null;
     state.error = null;
+    state.operationError = null;
     publish();
     cancel(connectionDeadline);
     let watchdog = connectionDeadline = schedule(() => {diagnose('connect_timeout','connect_timeout');anomaly('transport','connect_timeout');diagnostics.recoveryLayer='transport';child.kill();}, timings.connect);
@@ -657,6 +688,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         launchOnConnect = false;
         state.connection = "waiting";
         state.error = null;
+        state.operationError = null;
         batteryAt=now();
         // Device queries are serialized by native transport. Establish the
         // display lease first so a slow info request cannot delay recovery.
@@ -669,14 +701,14 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       }
       if (event.event === "battery") {
         state.battery = event.percent;
-        batteryAt=now();probeFailures=0;batteryAlert.observe(event.percent);observeCharging(event.charging);
+        batteryAt=now();batteryPolled=true;probeFailures=0;batteryAlert.observe(event.percent);observeCharging(event.charging);
         state.device = {...state.device, battery:event.percent, ...(typeof event.charging === "boolean" ? {charging:event.charging}: {})};
         publish();
       }
       if (event.event === "device") {
         const {battery, charging, firmware, model, storageTotal, storageFree} = event;
         state.device = {battery, charging, firmware, model, storageTotal, storageFree, at: now()};
-        if (Number.isInteger(battery)){state.battery=battery;batteryAt=now();probeFailures=0;batteryAlert.observe(battery);}observeCharging(charging);
+        if (Number.isInteger(battery)){state.battery=battery;batteryAt=now();batteryPolled=true;probeFailures=0;batteryAlert.observe(battery);}observeCharging(charging);
         publish();
         return;
       }
@@ -719,12 +751,13 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       if (event.event === "ack" && pending && acceptAck(event.ack, pending)) {
         const firstReply=state.ack===null;
         let launchFallback=null;
+        const ack = mergeCompactAck(event.ack, state.ack);
         clearResponseRecovery();
         clearPrepareRecovery();
-        if(event.ack.keepScreen==='on' && event.ack.pageLifecycle?.visible===1)responseRecoveryAttempted=false;
+        if(ack.keepScreen==='on' && ack.pageLifecycle?.visible===1)responseRecoveryAttempted=false;
         diagnose('connected');probeFailures=0;unresponsive=false;clearProbe();
         diagnostics.recoveryLayer='none';
-        const ack = event.ack;if(ack.pageLifecycle?.visible===1)buddyDisplayed=true;
+        if(ack.pageLifecycle?.visible===1)buddyDisplayed=true;
         const channel=channelEvidence(ack);
         if(channel){
           diagnostics.channelLifecycle=channel;
@@ -822,6 +855,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
           ...state,
           connection: "connected",
           error: null,
+          operationError: null,
           ack,
           lastAckAt: now(),
           installed: true,
@@ -1094,7 +1128,14 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     if(prepareRecovery && !prepareRecoveryActive())clearPrepareRecovery();
     launchPendingWake();
     if (transport && !paused && !deviceAfterWake && !wakeFlight && LINK_READY.includes(state.connection) && now() - deviceAt >= timings.device) requestDevice();
-    if(transport && !pingDeadline && !wakeFlight && !pending && LINK_READY.includes(state.connection) && now()-deviceAt>=timings.sample && now()-batteryAt>=timings.battery){batteryAt=now();write({op:"ping",id:"battery-poll"});}
+    const batteryInterval = batteryPolled ? timings.batterySteady : timings.battery;
+    if(transport && !pingDeadline && !wakeFlight && !pending && LINK_READY.includes(state.connection) && now()-deviceAt>=timings.sample && now()-batteryAt>=batteryInterval){batteryAt=now();batteryPolled=true;write({op:"ping",id:"battery-poll"});}
+    const activity = agent.status();
+    const hiddenIdle = state.connection === "connected" && !unresponsive && !wakeFlight && !operationActive() &&
+      state.ack?.pageLifecycle?.visible === 0 && state.ack?.mode === "idle" &&
+      state.ack?.wakeDisplay?.active !== true && state.ack?.settingsRevision === settings.revision &&
+      activity.activeSessions === 0 && activity.state === "idle" &&
+      !(settings.completionVibration && completions.hasPending());
     if (
       transport &&
       (!paused || operationActive()) &&
@@ -1102,9 +1143,9 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       (!operationActive() || operation.wakeConfirmed || wakeFlight?.queued) &&
       (!wakeFlight || wakeFlight.queued) &&
       now() >= retryAt &&
+      (!hiddenIdle || (now() >= lastSnapshotAt && now() - lastSnapshotAt >= timings.hiddenIdle) || now() < lastSnapshotAt) &&
       ["connected", "waiting", "standby"].includes(state.connection)
     ) {
-      const activity = agent.status();
       pending = {
         v: 1,
         type: "snapshot",
@@ -1139,8 +1180,15 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         if(notice)pending.completion=notice;
       }
       if (operationActive() && operation.kind === "page") pending.page = operation.target.page;
+      if (capabilities?.compactAck === true && state.connection === "connected" && !unresponsive &&
+          state.ack?.session === session && !wakeFlight && !operationActive() &&
+          pending.completion === undefined && state.ack?.settingsRevision === settings.revision &&
+          state.ack?.settingsApplied === true) {
+        pending.compactAck = true;
+      }
       const payload = {...pending};
       if (wakeFlight) pending.wakeId = wakeFlight.id;
+      lastSnapshotAt = now();
       write({ op: "snapshot", id: seq, payload });
       deadline = schedule(() => {
         const firstTimeout=!unresponsive;unresponsive=true;
@@ -1176,7 +1224,10 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       return commands;
     },
     acceptActivity(value) {
-      return closing ? {accepted: false, code: 'unavailable'} : agent.report(value);
+      if (closing) return {accepted: false, code: 'unavailable'};
+      const result = agent.report(value);
+      if (result.accepted) publish();
+      return result;
     },
     activityStatus() {return agent.status();},
     reportError(message) {state.error = message; publish();},

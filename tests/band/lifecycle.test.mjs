@@ -8,12 +8,12 @@ const protocol = require('../../packages/buddy-shared/protocol/snapshot.js');
 const ux = fs.readFileSync(new URL('../../apps/band/src/pages/index/index.ux', import.meta.url), 'utf8');
 const {createPageController}=require('../../apps/band/src/controllers/page-controller.js');
 
-function harness({keepScreen=true,render,drawingCapabilities,animatePet}={}) {
+function harness({keepScreen=true,render,drawingCapabilities,animatePet,lifecycle}={}) {
   const requests = [], sent = [], timers = new Set(), exits = [], delays = new Map(), keepTimers = new Set();
   let now = 1000;
   const channel = { getReadyState: ({ success }) => success({ status: 1 }), send: args => sent.push(args) };
   const deps = {
-    render,drawingCapabilities,animatePet,
+    render,drawingCapabilities,animatePet,lifecycle,
     storage:{get:args=>args.success(JSON.stringify({buddyTheme:'chatgpt',settingsRevision:0,keepScreen})),set:args=>args.success()},
     brightness: { setKeepScreenOn: args => requests.push(args) },
     interconnect: { instance: () => channel },
@@ -54,7 +54,7 @@ test('received message is ACKed once and becomes stale after 10 seconds', () => 
   assert.equal(page.diagnostics().received, 1);
   assert.equal(page.cpuText, '0%');
   assert.equal(sent[0].data.appVersion, '0.5.5');
-  assert.deepEqual(sent[0].data.capabilities, {maxWakeHoldMs: 1800000, maxActivityHoldMs: 120000, themes: ['chatgpt', 'claude', 'deepseek'], page: true, activityHold: true, activityRing: true, powerSaving: true, buddyFps: true, channelLifecycle: true});
+  assert.deepEqual(sent[0].data.capabilities, {maxWakeHoldMs: 1800000, maxActivityHoldMs: 120000, themes: ['chatgpt', 'claude', 'deepseek'], page: true, activityHold: true, activityRing: true, powerSaving: true, buddyFps: true, compactAck: true, channelLifecycle: true});
   assert.equal(typeof sent[0].data, 'object');
   assert.equal(sent[0].data.keepScreen, 'on');
   sent[0].success();
@@ -331,7 +331,10 @@ test('animation scheduling includes render time in the selected frame budget',()
   assert.equal(h.timers.size,1);
  }
  h.channel.onmessage({data:JSON.stringify({...base,seq:2,buddyFps:30})});
- assert.equal(h.delays.get([...h.timers][0]),16,'an over-budget frame keeps a bounded yield floor instead of spinning at 1 ms or adding a full interval');
+ assert.equal(h.delays.get([...h.timers][0]),60,'multi-color pet animation caps cadence at 10 FPS even when 30 FPS is selected');
+ h.channel.onmessage({data:JSON.stringify({...base,seq:3,buddyFps:30,sessionCounts:{thinking:0,working:1,attention:0}})});
+ h.page.tick();
+ assert.equal(h.delays.get([...h.timers][0]),32,'an over-budget single-color frame keeps a 32 ms yield floor instead of starving Vela');
  h.page.onHide();assert.equal(h.timers.size,0);
 });
 
@@ -342,7 +345,7 @@ test('hidden border windows skip redundant style writes and exitApp closes chann
  channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'hidden-border',seq:1,text:'',value:0,cpu:0,mode:'idle',activityRing:['#647FFF']})});
  page.tick();
  let hiddenStyleWrites=0;
- for(const name of ['borderBodies','borderTips']){
+ for(const name of ['borderBodies']){
   const list=page[name];
   for(let i=0;i<list.length;i++)list[i]=new Proxy(list[i],{set(item,key,value){
    if(key==='style'||key==='borderStyle')hiddenStyleWrites++;
@@ -479,16 +482,99 @@ test('whole-border loading updates have constant cost at one through six colors 
   page.onShow();channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'border-animation',seq:1,text:'',value:0,cpu:42,mode:'working',activityRing:colors.slice(0,count)})});
   page.tick();assert.equal(sent.at(-1).data.drawing.animationEnabled,true);
   let staticWrites=0,dynamicWrites=0,churn=0;
-  for(const name of ['borderBase','borderBodies','borderTips']){
+  for(const name of ['borderBase','borderBodies']){
    const list=page[name];
    for(let i=0;i<list.length;i++)list[i]=new Proxy(list[i],{set(item,key,value){if(name==='borderBase')staticWrites++;else dynamicWrites++;item[key]=value;return true;}});
    const splice=list.splice;list.splice=function(...args){churn++;return splice.apply(this,args);};
   }
+  assert.equal(page.borderBodies.length,2,'whole-border loading bounds moving scroll slots to two');
   const initial=page.breathColor,pose=page.glyphStyle;
+  assert.equal(initial,'rgba(0,0,0,0)');assert.equal(page.breathVisible,false);
   for(let n=1;n<=80;n++){setTime(1000+n*100);page.tick();}
-  assert.equal(staticWrites,0);assert.equal(churn,0);assert.ok(dynamicWrites>0);assert.notEqual(page.breathColor,initial);assert.notEqual(page.glyphStyle,pose);
+  assert.equal(staticWrites,0);assert.equal(churn,0);assert.ok(dynamicWrites>0);assert.equal(page.breathColor,'rgba(0,0,0,0)');assert.equal(page.breathVisible,false);assert.notEqual(page.glyphStyle,pose);
   assert.equal(page.drawArcs.length+page.tipArcs.length+page.baseArcs.length,0);
   budgets.push(dynamicWrites);page.onHide();assert.equal(timers.size,0);page.onDestroy();
  }
  assert.ok(budgets.every(n=>n===budgets[0]),String(budgets));t.diagnostic('Border animation writes across 1–6 colors: '+budgets.join(', '));
+});
+
+test('compact steady-state ACKs omit unchanged static blocks and resend full ACKs on changes or failures',()=>{
+ const geometry=require('../../packages/buddy-shared/presentation/geometry.js');
+ const {createLifecycle}=require('../../apps/band/src/common/page-lifecycle.js');
+ const {page,channel,sent,setTime}=harness({keepScreen:false,lifecycle:createLifecycle(()=>1000),render:geometry.createBorderRenderer(),drawingCapabilities:{renderer:'native-border'}});
+ page.onShow();
+ const base={v:1,type:'snapshot',session:'compact-session',text:'',value:0,cpu:42,mode:'idle',buddyTheme:'chatgpt',settingsRevision:1,keepScreen:false};
+ channel.onmessage({data:JSON.stringify({...base,seq:1})});
+ sent.at(-1).success();
+ const firstBytes=Buffer.byteLength(JSON.stringify(sent[0].data));
+ assert.equal(sent[0].data.capabilities.compactAck,true);
+ assert.ok(sent[0].data.pageLifecycle&&sent[0].data.keepDiagnostics&&sent[0].data.channelLifecycle&&sent[0].data.drawing.capabilities);
+
+ // Steady-state compact heartbeat omits static/unchanged blocks and stays well inside one RFCOMM MTU.
+ setTime(3000);
+ channel.onmessage({data:JSON.stringify({...base,seq:2,compactAck:true})});
+ sent.at(-1).success();
+ const compact=sent[1].data,compactBytes=Buffer.byteLength(JSON.stringify(compact));
+ assert.ok(compactBytes<500&&compactBytes<firstBytes/2,`expected compact ACK < 500B and < half of ${firstBytes}B, got ${compactBytes}B`);
+ assert.equal(compact.capabilities,undefined);
+ assert.equal(compact.pageLifecycle,undefined);
+ assert.equal(compact.keepDiagnostics,undefined);
+ assert.equal(compact.channelLifecycle,undefined);
+ assert.equal(compact.drawing.capabilities,undefined);
+
+ // Hide updates pageLifecycle and keepDiagnostics immediately even when compactAck is true.
+ page.onHide();
+ setTime(5000);
+ channel.onmessage({data:JSON.stringify({...base,seq:3,compactAck:true})});
+ assert.equal(sent[2].data.pageLifecycle.visible,0);
+ assert.ok(sent[2].data.keepDiagnostics);
+ assert.equal(sent[2].data.capabilities,undefined);
+ // A send failure resets the cache so the next ACK includes full state again.
+ sent[2].fail(null,1006);
+ setTime(7000);
+ channel.onmessage({data:JSON.stringify({...base,seq:4,compactAck:true})});
+ assert.equal(sent[3].data.capabilities.compactAck,true);
+ assert.equal(sent[3].data.channelLifecycle.sendFailures,1);
+ page.onDestroy();
+});
+
+test('borderBase reuses stable scroll slots across palette and page switches without node churn',()=>{
+ const geometry=require('../../packages/buddy-shared/presentation/geometry.js');
+ const {page,channel,setTime}=harness({keepScreen:false,render:geometry.createBorderRenderer(),drawingCapabilities:{renderer:'native-border'}});
+ page.onShow();
+ let seq=0,splices=0;
+ const origSplice=page.borderBase.splice;
+ page.borderBase.splice=function(...args){splices++;return origSplice.apply(this,args);};
+ const palettes=[
+  ['#647FFF'],
+  ['#647FFF','#78EDFF'],
+  ['#647FFF','#78EDFF','#A192FF','#EBA270','#FFBD64','#76CDB8'],
+  ['#EBA270'],
+  ['#647FFF','#78EDFF','#A192FF']
+ ];
+ const refs=[];
+ for(const palette of palettes){
+  channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'slot-reuse',seq:++seq,text:'',value:0,cpu:42,mode:'working',activityRing:palette})});
+  page.tick();
+  for(let i=0;i<page.borderBase.length;i++){
+   assert.equal(page.borderBase[i].id,'border:base:'+i);
+   if(!refs[i])refs[i]=page.borderBase[i];
+   else assert.equal(page.borderBase[i],refs[i],'existing borderBase slot must be updated in place');
+  }
+  const visible=page.borderBase.filter(slot=>slot.visible);
+  assert.ok(visible.length>=palette.length);
+  for(const color of palette)assert.ok(visible.some(slot=>slot.borderStyle.includes(color)),'missing '+color);
+  for(const slot of visible)assert.ok(palette.some(color=>slot.borderStyle.includes(color)),'stale color in visible slot');
+ }
+ const peak=page.borderBase.length;
+ page.act('monitor');
+ assert.equal(page.borderBase.length,peak,'page switch must not tear down borderBase scroll pool');
+ page.act('pet');
+ assert.equal(page.borderBase.length,peak);
+ let staticWrites=0;
+ for(let i=0;i<page.borderBase.length;i++)page.borderBase[i]=new Proxy(page.borderBase[i],{set(item,key,value){staticWrites++;item[key]=value;return true;}});
+ for(let n=1;n<=40;n++){setTime(1000+n*100);page.tick();}
+ assert.equal(staticWrites,0,'animation frames must not mutate borderBase slots');
+ assert.equal(splices,0,'borderBase must never splice or recreate native scroll widgets');
+ page.onDestroy();
 });

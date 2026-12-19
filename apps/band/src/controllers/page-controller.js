@@ -58,6 +58,19 @@ function patchBorderWindows(target,source) {
   }
   if(target.length>source.length)target.splice(source.length,target.length-source.length);
 }
+// Reuse stable scroll slots for the base border so palette changes never
+// destroy and recreate Vela native scroll widgets on the LVGL heap.
+function patchBorderBase(target,source) {
+  var i;
+  for(i=0;i<source.length;i++){
+    var next=windowBinding(source[i],'border:base:'+i),item=target[i];
+    if(!item){target.push(next);continue;}
+    if(item.visible!==true)item.visible=true;
+    if(item.style!==next.style)item.style=next.style;
+    if(item.borderStyle!==next.borderStyle)item.borderStyle=next.borderStyle;
+  }
+  for(;i<target.length;i++)if(target[i].visible!==false)target[i].visible=false;
+}
 function createPageController(deps) {
   var animatePet=deps.animatePet!==false;
   var brightness=deps.brightness, interconnect=deps.interconnect, application=deps.application, storage=deps.storage;
@@ -71,10 +84,28 @@ function createPageController(deps) {
   var receivedAt = 0, visible = false, lastTapAt = -1000;
   var activeMode = 'idle', modeAt = 0, exiting = false, metricsStamp = '';
   var rings = null, snapMetrics = true, lastRingPaint = 0;
-  var ringMessage=null,ringTheme=null,ringColors=null;
+  var ringMessage=null,ringTheme=null,ringMode=null,ringColors=null;
+  var ackSession=null,lastKeepSig='',lastPageSig='',lastChannelSig='',lastBrightnessSig='',lastSettingsSig='';
   var baseStyles={},baseSources={},baseGeneration=0,glyphBounds={left:0,top:0,width:1,height:1};
   var boundsProbe=deps.boundsProbe||null,baseTargets={},movingTargets={},boundsKey='';
-  var lastBorderBase=null,borderGeneration=0;
+  var lastBorderBase=null;
+  function resolveRingColors(){
+    if(ringMessage!==lastMessage||ringTheme!==buddyTheme||ringMode!==activeMode){
+      ringMessage=lastMessage;ringTheme=buddyTheme;ringMode=activeMode;
+      ringColors=lastMessage&&lastMessage.activityRing||activityRing.colors(buddyTheme,activeMode,lastMessage&&lastMessage.sessionCounts);
+    }
+    return ringColors;
+  }
+  function petEffectiveFps(){
+    var target=ui.effectiveFps(powerSaving,buddyFps);
+    return ringColors&&ringColors.length>1?Math.min(10,target):target;
+  }
+  function keepSignature(snap){
+    return snap.visible+':'+snap.state+':'+snap.requests+':'+snap.successes+':'+snap.failures+':'+snap.shows+':'+snap.hides;
+  }
+  function resetAckCache(){
+    ackSession=null;lastKeepSig='';lastPageSig='';lastChannelSig='';lastBrightnessSig='';lastSettingsSig='';
+  }
   function movingProbe(kind){
     return movingTargets[kind]?{id:movingTargets[kind].id,kind:kind,expected:function(){return movingTargets[kind].expected;}}:null;
   }
@@ -82,14 +113,18 @@ function createPageController(deps) {
     var border=frame.border;
     if(border){
       if(lastBorderBase!==border.base){
-        lastBorderBase=border.base;borderGeneration++;
-        patchShapes(page.borderBase,border.base.map(function(shape){return windowBinding(shape,'border:'+borderGeneration+':'+shape.id);}));
+        lastBorderBase=border.base;
+        patchBorderBase(page.borderBase,border.base);
       }
       patchBorderWindows(page.borderBodies,border.bodies);
-      patchBorderWindows(page.borderTips,border.tips);
+      var breathVisible=border.breathColor!=='rgba(0,0,0,0)';
+      if(page.breathVisible!==breathVisible)page.breathVisible=breathVisible;
       if(page.breathColor!==border.breathColor)page.breathColor=border.breathColor;
     }else if(lastBorderBase){
-      lastBorderBase=null;patchShapes(page.borderBase,[]);patchShapes(page.borderBodies,[]);patchShapes(page.borderTips,[]);
+      // The parent stacks are already hidden via show="{{ pageIndex === 0 }}".
+      // Keep the native scroll pools intact instead of tearing down and
+      // recreating scroll widgets on every page switch.
+      lastBorderBase=null;
     }
     var kinds=['rects','arcs','capsules'],changedAny=false;
     for(var k=0;k<kinds.length;k++){
@@ -150,7 +185,7 @@ function createPageController(deps) {
   return {
     private: {
       pageIndex: 0,
-      borderBase:[],borderBodies:[],borderTips:[],breathColor:'rgba(0,0,0,0)',
+      borderBase:[],borderBodies:[],breathVisible:false,breathColor:'rgba(0,0,0,0)',
       drawRects:[],drawArcs:[],drawCapsules:[],tipRects:[],tipArcs:[],baseRects:[],baseArcs:[],baseCapsules:[],glyphRects:[],glyphColor:"#000000",glyphStyle:"left:0px;top:0px;width:1px;height:1px;",
       cpuText: '—', memoryText: '—', diskText: '—', memoryDetail: '—', diskDetail: '—'
     },
@@ -169,6 +204,7 @@ function createPageController(deps) {
       settingsController=settingsModule.createSettings(storage,function(value){buddyTheme=value.buddyTheme;powerSaving=value.powerSaving===true;buddyFps=value.buddyFps;if(screenBrightness)screenBrightness.configure(value.bandBrightness,value.powerSaving,value.bandAutoBrightness);var changed=keepWanted!==value.keepScreen;keepWanted=value.keepScreen;if(visible&&changed){if(keepWanted)keepController.show();else keepController.hide();}if(notifier){notifier.setMode(value.completionVibrationMode);notifier.enable(value.completionVibration);if(lastMessage)notifier.apply(lastMessage,settingsController.snapshot(lastMessage).settingsApplied);}self.tick();},schedule,cancel);
       settingsController.load();
       lastMessage=null; receivedAt=0; activeMode='idle'; modeAt=clock(); exiting=false; metricsStamp='';
+      ringMessage=null; ringTheme=null; ringMode=null; ringColors=null; resetAckCache();
       this.pageIndex=0;lastTapAt=-1000;
       rings={cpu:ui.createRingTransition(),memory:ui.createRingTransition(),disk:ui.createRingTransition()};snapMetrics=true;
       try {
@@ -186,19 +222,52 @@ function createPageController(deps) {
           if(visible&&msg.activityHoldMs!=null)keepController.activity(msg.activityHoldMs,msg.idleHoldMs);
           lastMessage=msg; receivedAt=clock(); internal.received+=1;
           if((msg.mode||'idle')!==activeMode){activeMode=msg.mode||'idle';modeAt=receivedAt;}
+          resolveRingColors();
           // The existing pet animation tick paints the latest host plan. ACKs,
           // leases and notifications remain immediate during snapshot bursts.
           if(pageChanged||self.pageIndex!==0||!animatePet||timer===null)self.tick();
           var ack=protocol.makeAck(msg,internal.keepResult,internal.received);
-          ack.appVersion=deps.appVersion||'0.5.5';ack.capabilities={maxWakeHoldMs:1800000,maxActivityHoldMs:protocol.MAX_ACTIVITY_HOLD_MS,themes:['chatgpt','claude','deepseek'],page:true,activityHold:true,activityRing:true,powerSaving:true,buddyFps:true};ack.wakeDisplay=keepController.display();var settingsAck=settingsController.snapshot(msg);for(var settingKey in settingsAck)ack[settingKey]=settingsAck[settingKey];ack.keepDiagnostics=keepController.snapshot();ack.page=self.pageIndex;ack.memory=!!msg.memory;ack.disk=!!msg.disk;
-          if(screenBrightness){if(msg.wakeId&&msg.wakeId!==brightnessWake&&settingsAck.settingsApplied){brightnessWake=msg.wakeId;screenBrightness.configure(settingsAck.bandBrightness,settingsAck.powerSaving,settingsAck.bandAutoBrightness);}ack.capabilities.bandBrightness=true;ack.capabilities.bandAutoBrightness=true;ack.brightness=screenBrightness.snapshot();}
-          if(notifier){ack.capabilities.completionVibration=true;ack.capabilities.completionVibrationModes=['short','long'];notifier.setMode(settingsAck.completionVibrationMode);notifier.enable(msg.completionVibration===false?false:settingsAck.completionVibration);notifier.apply(msg,settingsAck.settingsApplied);var receipt=notifier.receipt(msg);if(receipt)ack.completion=receipt;}
-          ack.character=buddyTheme==='claude'?'claude':'codex';ack.mode=activeMode;ack.gestures=internal.gestureCount;ack.exitReady=true;
-          if(lifecycle)ack.pageLifecycle=lifecycle.snapshot();
-          if(deps.drawingCapabilities){ack.drawing={capabilities:deps.drawingCapabilities,frames:renderFrames,effectiveFps:ui.effectiveFps(powerSaving,buddyFps),animationEnabled:animatePet,elapsedMs:Math.max(0,clock()-modeAt)};if(boundsProbe)ack.drawing.bounds=boundsProbe.snapshot();}
+          ack.wakeDisplay=keepController.display();
+          var settingsAck=settingsController.snapshot(msg),settingsSig=JSON.stringify(settingsAck);
+          var fullAck=msg.compactAck!==true||msg.session!==ackSession||msg.wakeId!=null||msg.command==='exit'||!settingsAck.settingsApplied;
+          if(fullAck||settingsSig!==lastSettingsSig){
+            for(var settingKey in settingsAck)ack[settingKey]=settingsAck[settingKey];
+            lastSettingsSig=settingsSig;
+          }else{
+            ack.buddyTheme=settingsAck.buddyTheme;ack.settingsRevision=settingsAck.settingsRevision;ack.settingsApplied=settingsAck.settingsApplied;
+          }
+          ack.page=self.pageIndex;ack.character=buddyTheme==='claude'?'claude':'codex';ack.mode=activeMode;
+          if(fullAck){
+            ack.appVersion=deps.appVersion||'0.5.5';
+            ack.capabilities={maxWakeHoldMs:1800000,maxActivityHoldMs:protocol.MAX_ACTIVITY_HOLD_MS,themes:['chatgpt','claude','deepseek'],page:true,activityHold:true,activityRing:true,powerSaving:true,buddyFps:true,compactAck:true,channelLifecycle:true};
+            ack.memory=!!msg.memory;ack.disk=!!msg.disk;ack.gestures=internal.gestureCount;ack.exitReady=true;
+          }
+          var keepSnap=keepController.snapshot(),keepSig=keepSignature(keepSnap);
+          if(fullAck||keepSig!==lastKeepSig){ack.keepDiagnostics=keepSnap;lastKeepSig=keepSig;}
+          if(screenBrightness){
+            if(msg.wakeId&&msg.wakeId!==brightnessWake&&settingsAck.settingsApplied){brightnessWake=msg.wakeId;screenBrightness.configure(settingsAck.bandBrightness,settingsAck.powerSaving,settingsAck.bandAutoBrightness);}
+            if(fullAck){ack.capabilities.bandBrightness=true;ack.capabilities.bandAutoBrightness=true;}
+            var brightnessSnap=screenBrightness.snapshot(),brightnessSig=JSON.stringify(brightnessSnap);
+            if(fullAck||brightnessSig!==lastBrightnessSig){ack.brightness=brightnessSnap;lastBrightnessSig=brightnessSig;}
+          }
+          if(notifier){
+            if(fullAck){ack.capabilities.completionVibration=true;ack.capabilities.completionVibrationModes=['short','long'];}
+            notifier.setMode(settingsAck.completionVibrationMode);notifier.enable(msg.completionVibration===false?false:settingsAck.completionVibration);notifier.apply(msg,settingsAck.settingsApplied);var receipt=notifier.receipt(msg);if(receipt)ack.completion=receipt;
+          }
+          if(lifecycle){
+            var pageSnap=lifecycle.snapshot(),pageSig=JSON.stringify(pageSnap);
+            if(fullAck||pageSig!==lastPageSig){ack.pageLifecycle=pageSnap;lastPageSig=pageSig;}
+          }
+          if(deps.drawingCapabilities){
+            ack.drawing={frames:renderFrames,effectiveFps:self.pageIndex===0?petEffectiveFps():ui.effectiveFps(powerSaving,buddyFps),animationEnabled:animatePet,elapsedMs:Math.max(0,clock()-modeAt)};
+            if(fullAck)ack.drawing.capabilities=deps.drawingCapabilities;
+            if(boundsProbe)ack.drawing.bounds=boundsProbe.snapshot();
+          }
           if(msg.command==='exit')exitTimer=schedule(function(){self.exitApp();},500);
-          ack.capabilities.channelLifecycle=true;
-          channelLifecycle.send(ack,function(){if(!alive)return;internal.errorText='';if(msg.command==='exit')self.exitApp();},function(data,code){if(!alive)return;internal.errorText='ACK error '+code;if(msg.command==='exit')self.exitApp();});
+          var channelSig=JSON.stringify(channelLifecycle.snapshot()),includeChannel=fullAck||channelSig!==lastChannelSig;
+          if(includeChannel)lastChannelSig=channelSig;
+          ackSession=msg.session;
+          channelLifecycle.send(ack,function(){if(!alive)return;internal.errorText='';if(msg.command==='exit')self.exitApp();},function(data,code){if(!alive)return;resetAckCache();internal.errorText='ACK error '+code;if(msg.command==='exit')self.exitApp();},includeChannel);
         };
       }catch(error){internal.errorText='Interconnect unavailable';}
     },
@@ -212,7 +281,7 @@ function createPageController(deps) {
     onRefresh(){if(!alive||exiting)return;if(lifecycle)lifecycle.refresh(pageId);this.tick();},
     onHide(){if(lifecycle)lifecycle.hide(pageId);this.releaseKeep();},
     onBackPress(){this.releaseKeep();return false;},
-    onDestroy(){if(!alive)return;alive=false;lastGlyph=null;lastBorderBase=null;baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();shutdownControllers();if(channel)channel.onmessage=null;channel=null;},
+    onDestroy(){if(!alive)return;alive=false;lastGlyph=null;lastBorderBase=null;ringMessage=null;ringTheme=null;ringMode=null;ringColors=null;resetAckCache();baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();shutdownControllers();if(channel)channel.onmessage=null;channel=null;},
     exitApp(){
       if(exiting)return;
       exiting=true;this.releaseKeep();shutdownControllers();
@@ -245,7 +314,8 @@ function createPageController(deps) {
       if(timer)cancel(timer);timer=null;
       if(!visible||exiting)return;
       var now=clock(),stale=!receivedAt||now-receivedAt>=10000||now<receivedAt;
-      var cadence=ui.bandFrameDelay(powerSaving,buddyFps),delay=cadence, name;
+      if(this.pageIndex===0)resolveRingColors();
+      var cadence=this.pageIndex===0?1000/petEffectiveFps():ui.bandFrameDelay(powerSaving,buddyFps),delay=cadence, name;
       var paint=true,values={};
       if(this.pageIndex===0&&!animatePet){
         delay=stale?0:Math.max(1,10000-(now-receivedAt));
@@ -283,10 +353,7 @@ function createPageController(deps) {
         lastResourceKey=resourceKey;
         var mode=stale&&lastMessage?'offline':activeMode;
         if(mode==='complete'&&now-modeAt>=4000)mode='idle';
-        if(ringMessage!==lastMessage||ringTheme!==buddyTheme){
-          ringMessage=lastMessage;ringTheme=buddyTheme;
-          ringColors=lastMessage&&lastMessage.activityRing||activityRing.colors(buddyTheme,activeMode,lastMessage&&lastMessage.sessionCounts);
-        }
+        resolveRingColors();
         var input={native:true,page:this.pageIndex,message:lastMessage,values:values,colors:mode===activeMode?ringColors:null,
           stale:stale,mode:mode,theme:buddyTheme,seconds:!animatePet&&this.pageIndex===0?0:Math.max(0,(now-modeAt)/1000),still:!animatePet&&this.pageIndex===0,powerSaving:powerSaving};
         var frame=drawing.portrait?drawing.portrait(input):geometry.portrait(drawing(input));
@@ -313,10 +380,11 @@ function createPageController(deps) {
       }
       if(delay){
         // Rendering is part of the frame budget, including multi-color rings.
-        // Keep a bounded yield floor so an over-budget frame cannot spin at 1 ms
+        // Keep a bounded yield floor so heavy or over-budget frames cannot spin
         // and starve Vela interconnect, input, GC or the firmware watchdog.
-        var floor=Math.min(delay,16);
-        delay=Math.max(floor,delay-Math.max(0,clock()-now));
+        var spent=Math.max(0,clock()-now);
+        var floor=Math.min(delay,spent>=delay/2?32:16);
+        delay=Math.max(floor,delay-spent);
         var self=this;timer=schedule(function(){timer=null;if(alive&&visible&&!exiting)self.tick();},delay);
       }
     }

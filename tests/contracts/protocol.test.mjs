@@ -163,3 +163,11 @@ test('auto brightness accepts only additive booleans',()=>{
     assert.throws(()=>decodeRuntimeCommand({op:'configure',settings:{bandAutoBrightness:value}}));
   }
 });
+
+test('compactAck snapshot hint accepts only additive booleans',()=>{
+  const require=createRequire(import.meta.url);
+  const {decodeMessage}=require('../../packages/buddy-shared/protocol/snapshot.js');
+  const base={v:1,type:'snapshot',session:'compact',seq:1,text:'',value:0,cpu:0};
+  for(const value of [true,false])assert.equal(decodeMessage(JSON.stringify({...base,compactAck:value})).compactAck,value);
+  for(const value of [null,0,1,'true',{},[]])assert.throws(()=>decodeMessage(JSON.stringify({...base,compactAck:value})));
+});

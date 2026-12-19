@@ -390,3 +390,39 @@ test('reset cancels an in-flight event wake but preserves an explicit user wake'
   assert.equal(h.states.at(-1).operation.status, 'done');
   assert.equal(h.states.at(-1).operation.id, 'user-after-reset');
 });
+
+test('ending the last active task exits standby backoff promptly and publishes idle immediately', async t => {
+  let respond = true;
+  const h = runtimeHarness({onWrite(command, child) {
+    if (command.op === 'launch_buddy') child.later({event: 'result', id: command.id, ok: true});
+    if (command.op === 'ping') child.later({event: 'result', id: command.id, ok: true});
+    if (command.op === 'snapshot' && respond) {
+      const p = command.payload;
+      child.later(ack(p, {mode: p.mode, keepScreen: 'on', wakeDisplay: {id: p.wakeId, active: p.mode !== 'idle', remainingMs: p.mode !== 'idle' ? 15000 : 0},
+        capabilities: {activityHold: true, maxWakeHoldMs: 1800000}}));
+    }
+  }}); t.after(() => h.runtime.stop());
+  await h.connect(); await h.clock.advance(7000);
+  h.activity('working'); await h.clock.advance(4000);
+  assert.equal(h.state.connection, 'connected');
+  assert.equal(h.state.ack.mode, 'working');
+
+  // Force two ack timeouts (8 s ack + 2 s sample + 8 s ack) while activityKeepAwake is off so standby enters the 30 s probe backoff.
+  respond = false;
+  await h.clock.advance(22000);
+  assert.equal(h.state.connection, 'standby');
+  assert.ok(h.state.diagnostics.ackTimeouts >= 2);
+
+  // Restore responsiveness and cancel the last active session.
+  respond = true;
+  const sentBefore = h.calls.filter(c => c.op === 'snapshot').length;
+  h.activity('cancelled');
+  assert.equal(h.states.at(-1).agent.activeSessions, 0, 'terminal activity must publish immediately');
+  assert.equal(h.states.at(-1).agent.state, 'idle');
+
+  // The active->idle snapshot must flush within one sample tick (2 s), not wait 30 s.
+  await h.clock.advance(3000);
+  assert.ok(h.calls.filter(c => c.op === 'snapshot').length > sentBefore);
+  assert.equal(h.state.connection, 'connected');
+  assert.equal(h.state.ack.mode, 'idle');
+});

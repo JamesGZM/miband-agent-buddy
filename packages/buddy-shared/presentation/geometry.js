@@ -311,8 +311,7 @@ function createBorderRenderer() {
       else for(var slot=0;slot<palette.length;slot++)base=base.concat(borderWindows(slot/palette.length,1/palette.length,'tone:'+slot,palette[slot]));
       portraitBase=projectWindows(base);
     }
-    var bodies=[],tips=[],light=theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
-    var tip=theme==='claude'?'#FFE7CD':theme==='deepseek'?'#E6EBFF':'#E8F9FF';
+    var bodies=[],light=theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
     function loading(target,start,fraction,id,color,enabled){
       var pieces=enabled?borderWindows(start,fraction,id,color):[];
       // Each short highlight crosses at most one half boundary. Keep two
@@ -322,14 +321,13 @@ function createBorderRenderer() {
         piece.id=id+':'+part;target.push(piece);
       }
     }
-    for(var n=0;n<2;n++){
-      var start=(pose.start+n*.5)%1,enabled=!state.still&&pose.loading&&n<pose.highlights;
-      loading(bodies,start,pose.fraction,'loading:'+n,light,enabled);
-      loading(tips,(start+pose.fraction-.025)%1,.025,'tip:'+n,tip,enabled);
-    }
+    // Single moving highlight keeps band LVGL clip layers bounded to two scroll widgets.
+    loading(bodies,pose.start,pose.fraction,'loading:0',light,!state.still&&pose.loading);
     if(project)portrait(scene);
-    scene.border={base:project?portraitBase:base,bodies:project?projectWindows(bodies):bodies,tips:project?projectWindows(tips):tips,
-      breathColor:'rgba(0,0,0,'+(state.still?0:Math.round((1-(.32+.65*pose.level/31))*1000)/1000)+')'};
+    // Loading modes already animate the border; avoid full-screen alpha invalidation over multi-color base slots.
+    var breathAlpha=state.still||pose.loading?0:Math.round((1-(.32+.65*pose.level/31))*1000)/1000;
+    scene.border={base:project?portraitBase:base,bodies:project?projectWindows(bodies):bodies,tips:[],
+      breathColor:'rgba(0,0,0,'+breathAlpha+')'};
     return scene;
   }
   function draw(state){return render(state,false);}

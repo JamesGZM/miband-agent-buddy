@@ -173,7 +173,7 @@ test('preview restores whole-border breathing and moving loading from the native
  const positions=[];
  for(const elapsedMs of [0,400,800,1200]){
   h.state.runtime.ack.drawing.elapsedMs=elapsedMs;h.preview.draw();
-  assert.equal(h.arcs.length,0);assert.ok(h.layers.includes('#94B5FF'));assert.ok(h.layers.includes('#E8F9FF'));
+  assert.equal(h.arcs.length,0);assert.ok(h.layers.includes('#94B5FF'));assert.ok(!h.layers.includes('#E8F9FF'));
   positions.push([h.pixel(300.5,8.5),h.pixel(470.5,96.5),h.pixel(180.5,184.5),h.pixel(30.5,96.5)]);
  }
  assert.ok(positions.some(p=>JSON.stringify(p)!==JSON.stringify(positions[0])));

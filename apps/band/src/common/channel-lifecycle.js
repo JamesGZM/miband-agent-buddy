@@ -19,12 +19,12 @@ function createChannelLifecycle(channel, now, schedule, cancel) {
       else if(data&&data.status===2){evidence.state='closed';if(established)failure('ready_closed',1006);}
     },fail:function(data,value){if(finish()&&established)failure('ready_failed',value);}});}catch(error){if(finish()&&established)failure('ready_failed');}
   }
-  function send(ack,success,fail){
+  function send(ack,success,fail,includeEvidence){
     if(!alive)return;
     established=true;
     latest={ack:ack,success:success,fail:fail};
     var token=++serial;
-    ack.channelLifecycle=snapshot();
+    if(includeEvidence!==false)ack.channelLifecycle=snapshot();
     try{channel.send({data:ack,success:function(){if(!alive||token!==serial)return;if(success)success();},fail:function(data,value){
       if(!alive||token!==serial)return;replay=true;evidence.sendFailures++;failure('send_failed',value);if(fail)fail(null,code(value));
     }});}catch(error){if(alive&&token===serial){replay=true;evidence.sendFailures++;failure('send_failed');if(fail)fail(null,null);}}
@@ -34,7 +34,7 @@ function createChannelLifecycle(channel, now, schedule, cancel) {
     var wasOpen=evidence.state==='open';retireCheck();
     established=true;evidence.state='open';evidence.opens++;evidence.openedAt=now();evidence.reconnected=!!(event&&event.isReconnected);
     // Duplicate open callbacks cannot amplify sends; a close/error rearms once.
-    if(!wasOpen&&replay&&latest){replay=false;evidence.replays++;send(latest.ack,latest.success,latest.fail);}
+    if(!wasOpen&&replay&&latest){replay=false;evidence.replays++;send(latest.ack,latest.success,latest.fail,true);}
     check();
   };
   channel.onclose=function(event){if(!alive)return;serial++;retireCheck();replay=true;evidence.state='closed';evidence.closes++;evidence.closedAt=now();failure('closed',event&&event.code);};

@@ -101,6 +101,7 @@
         "long"
       ],
       "maxActivityHoldMs": 120000,
+      "compactAck": true,
       "channelLifecycle": true
     },
     "powerSaving": true,
@@ -371,6 +372,7 @@
             "long"
           ],
           "maxActivityHoldMs": 120000,
+          "compactAck": true,
           "channelLifecycle": true
         },
         "powerSaving": true,
@@ -487,6 +489,7 @@
           "long"
         ],
         "maxActivityHoldMs": 120000,
+        "compactAck": true,
         "channelLifecycle": true
       },
       "powerSaving": true,

@@ -27,27 +27,31 @@ test('loading and breathing retain fixed geometry topology across modes, phases 
   for(const mode of ['idle','thinking','working','attention','complete','offline'])for(let tick=0;tick<96;tick++){
    const scene=draw.native({native:true,mode,theme,seconds:tick/12,colors:colors.slice(0,count)}),border=scene.border;
    if(base)assert.equal(border.base,base);base=border.base;
-   const next=[...border.bodies,...border.tips].map(w=>w.id);if(ids)assert.deepEqual(next,ids);ids=next;
-   assert.equal(border.bodies.length,4);assert.equal(border.tips.length,4);
+   const next=border.bodies.map(w=>w.id);if(ids)assert.deepEqual(next,ids);ids=next;
+   assert.equal(border.bodies.length,2);assert.equal(border.tips.length,0);
    assert.equal(border.bodies.some(w=>w.visible),mode==='working'||mode==='thinking');
-   for(const window of [...border.base,...border.bodies,...border.tips]){
+   if(mode==='working'||mode==='thinking')assert.equal(border.breathColor,'rgba(0,0,0,0)');
+   for(const window of [...border.base,...border.bodies]){
     assert.ok(window.width>0&&window.height>0);
     assert.ok(window.left>=0&&window.top>=0&&window.left+window.width<=490&&window.top+window.height<=192);
    }
   }
  }
  const a=draw.native({native:true,mode:'thinking',seconds:0,colors}),b=draw.native({native:true,mode:'thinking',seconds:1.6,colors});
- assert.notEqual(a.border.breathColor,b.border.breathColor);assert.notEqual(a.glyphLeft,b.glyphLeft);
+ assert.equal(a.border.breathColor,'rgba(0,0,0,0)');assert.equal(b.border.breathColor,'rgba(0,0,0,0)');assert.notEqual(a.glyphLeft,b.glyphLeft);
  assert.notDeepEqual(a.border.bodies,b.border.bodies);assert.equal(a.border.base,b.border.base);
+ const idleA=draw.native({native:true,mode:'idle',seconds:0,colors:[colors[0]]}),idleB=draw.native({native:true,mode:'idle',seconds:2,colors:[colors[0]]});
+ assert.notEqual(idleA.border.breathColor,idleB.border.breathColor);
 });
 test('border projection, static controls and resources preserve their contracts',()=>{
  const draw=geometry.createBorderRenderer();
  const state={native:true,mode:'working',theme:'chatgpt',colors,seconds:1};
  const logical=draw.native(state),projected=draw.portrait(state);
- for(const name of ['base','bodies','tips'])for(let i=0;i<logical.border[name].length;i++){
+ for(const name of ['base','bodies'])for(let i=0;i<logical.border[name].length;i++){
   const a=logical.border[name][i],b=projected.border[name][i];
   assert.equal(b.left,192-a.top-a.height);assert.equal(b.top,a.left);assert.equal(b.width,a.height);assert.equal(b.height,a.width);
  }
+ assert.equal(projected.border.tips.length,0);
  assert.equal(draw.portrait({...state,seconds:2}).border.base,projected.border.base);
  const still=draw.native({...state,still:true});assert.equal(still.glyphLeft,0);assert.equal(still.border.breathColor,'rgba(0,0,0,0)');assert.ok(still.border.bodies.every(w=>!w.visible));
  const resources={...state,page:1,values:{disk:73,memory:85,cpu:13}};

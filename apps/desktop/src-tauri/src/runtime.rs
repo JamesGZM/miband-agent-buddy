@@ -5,16 +5,32 @@ use crate::{
     state::Shared,
     vault,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     io::{BufRead, BufReader, Write},
+    path::Path,
     process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
+
+const EVENT_LOG_LIMIT: usize = 200;
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
 
 #[derive(Default)]
 pub struct RuntimeClient {
     child: Option<Child>,
     input: Option<ChildStdin>,
+    shutting_down: Arc<AtomicBool>,
 }
 impl RuntimeClient {
     pub fn send(&mut self, command: RuntimeCommand) -> Result<(), String> {
@@ -26,6 +42,7 @@ impl RuntimeClient {
         writeln!(input, "{frame}").map_err(|_| "背景程序已停止".into())
     }
     pub fn shutdown(&mut self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         self.input.take();
         if let Some(mut child) = self.child.take() {
             for _ in 0..20 {
@@ -300,6 +317,32 @@ fn health(state: &RuntimeState) -> Value {
         })
         .collect();
     drawing["bounds"] = json!(bounds);
+    let active_sessions = state
+        .fields
+        .get("agent")
+        .and_then(|agent| agent.get("activeSessions"))
+        .and_then(Value::as_u64)
+        .filter(|n| *n <= 128);
+    let agent_mode = state
+        .fields
+        .get("agent")
+        .map(|agent| {
+            enum_evidence(
+                agent,
+                "state",
+                &[
+                    "idle",
+                    "thinking",
+                    "working",
+                    "attention",
+                    "complete",
+                    "offline",
+                    "error",
+                    "sleep",
+                ],
+            )
+        })
+        .unwrap_or(Value::Null);
     json!({"connection":state.connection,"wake":state.fields.get("wake"),"installation":state.installation,
         "operation":operation,"paused":state.paused,
         "powerSaving":field("powerSaving"),"buddyFps":field("buddyFps"),"wakeDisplay":field("wakeDisplay"),
@@ -310,7 +353,310 @@ fn health(state: &RuntimeState) -> Value {
         "buddyTheme":ack.and_then(|a| a.buddy_theme),"settingsRevision":ack.and_then(|a| a.settings_revision),
         "settingsApplied":ack.and_then(|a| a.settings_applied),"keepScreen":field("keepScreen"),
         "keepDiagnostics":field("keepDiagnostics"),"mode":field("mode"),
+        "activeSessions":active_sessions,"agentMode":agent_mode,
         "diagnostics":diagnostics,"pageLifecycle":page_lifecycle,"drawing":drawing})
+}
+
+#[derive(Default)]
+struct DiagnosticWatermark {
+    initialized: bool,
+    connection: Connection,
+    phase: Value,
+    last_code: Value,
+    starts: u64,
+    closes: u64,
+    launches: u64,
+    ack_timeouts: u64,
+    ping_timeouts: u64,
+    channel_closes: Option<u64>,
+    channel_errors: Option<u64>,
+    channel_send_failures: Option<u64>,
+    page_visible: Option<u64>,
+    page_created_at: Option<u64>,
+    page_destroyed: Option<u64>,
+}
+
+/// Bounded ring of sanitized transition and anomaly records persisted beside health.json.
+struct DiagnosticEventLog {
+    entries: VecDeque<String>,
+    limit: usize,
+    last: DiagnosticWatermark,
+}
+
+impl DiagnosticEventLog {
+    fn new(limit: usize) -> Self {
+        Self {
+            entries: VecDeque::with_capacity(limit),
+            limit: limit.max(1),
+            last: DiagnosticWatermark::default(),
+        }
+    }
+
+    fn load(path: &Path) -> Self {
+        let mut log = Self::new(EVENT_LOG_LIMIT);
+        if let Ok(Some(bytes)) = vault::read(path) {
+            if let Ok(text) = String::from_utf8(bytes) {
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() && trimmed.len() <= 2048 {
+                        if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                            if let Some(created_at) =
+                                value.get("pageCreatedAt").and_then(Value::as_u64)
+                            {
+                                log.last.page_created_at = Some(created_at);
+                            }
+                        }
+                        log.push_raw(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        log
+    }
+
+    fn push_raw(&mut self, line: String) {
+        while self.entries.len() >= self.limit {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(line);
+    }
+
+    fn record(&mut self, state: &RuntimeState, at_ms: u64) -> Option<Value> {
+        let view = health(state);
+        let diag = &view["diagnostics"];
+        let page = &view["pageLifecycle"];
+        let channel = &diag["channelLifecycle"];
+        let phase = diag["phase"].clone();
+        let last_code = diag["lastCode"].clone();
+        let starts = diag["starts"].as_u64().unwrap_or(0);
+        let closes = diag["closes"].as_u64().unwrap_or(0);
+        let launches = diag["launches"].as_u64().unwrap_or(0);
+        let ack_timeouts = diag["ackTimeouts"].as_u64().unwrap_or(0);
+        let ping_timeouts = diag["pingTimeouts"].as_u64().unwrap_or(0);
+        let channel_closes = channel["closes"].as_u64();
+        let channel_errors = channel["errors"].as_u64();
+        let channel_send_failures = channel["sendFailures"].as_u64();
+        let page_visible = page["visible"].as_u64();
+        let page_created_at = page["createdAt"].as_u64();
+        let page_destroyed = page["destroyed"].as_u64();
+
+        let mut events: Vec<&'static str> = Vec::new();
+        let mut prev_created_at: Option<u64> = None;
+
+        if !self.last.initialized {
+            if state.connection != Connection::Disconnected
+                || starts > 0
+                || closes > 0
+                || ack_timeouts > 0
+                || ping_timeouts > 0
+                || !last_code.is_null()
+            {
+                events.push("session_start");
+            }
+        } else {
+            if state.connection != self.last.connection {
+                events.push("connection");
+            }
+            if starts > self.last.starts {
+                events.push("transport_start");
+            }
+            if closes > self.last.closes {
+                events.push("transport_close");
+            }
+            if launches > self.last.launches {
+                events.push("launch");
+            }
+            if ack_timeouts > self.last.ack_timeouts {
+                events.push("ack_timeout");
+            }
+            if ping_timeouts > self.last.ping_timeouts {
+                events.push("ping_timeout");
+            }
+            if phase != self.last.phase && !phase.is_null() && events.is_empty() {
+                events.push("phase");
+            }
+            if last_code != self.last.last_code && !last_code.is_null() {
+                events.push("code");
+            }
+        }
+
+        let mut page_restarted = false;
+        if let Some(created_at) = page_created_at {
+            if let Some(previous) = self.last.page_created_at {
+                if created_at != previous {
+                    page_restarted = true;
+                    prev_created_at = Some(previous);
+                    events.push("band_page_restarted");
+                }
+            }
+            self.last.page_created_at = Some(created_at);
+        }
+        if let Some(destroyed) = page_destroyed {
+            if !page_restarted
+                && self
+                    .last
+                    .page_destroyed
+                    .is_some_and(|prev| destroyed > prev)
+            {
+                events.push("band_page_destroyed");
+            }
+            self.last.page_destroyed = Some(destroyed);
+        }
+        if let Some(visible) = page_visible {
+            if let Some(prev_visible) = self.last.page_visible {
+                if visible != prev_visible {
+                    events.push(if visible == 0 {
+                        "band_hide"
+                    } else {
+                        "band_show"
+                    });
+                }
+            }
+            self.last.page_visible = Some(visible);
+        }
+        if let Some(c) = channel_closes {
+            if !page_restarted && self.last.channel_closes.is_some_and(|prev| c > prev) {
+                events.push("channel_close");
+            }
+            self.last.channel_closes = Some(c);
+        }
+        if let Some(e) = channel_errors {
+            if !page_restarted && self.last.channel_errors.is_some_and(|prev| e > prev) {
+                events.push("channel_error");
+            }
+            self.last.channel_errors = Some(e);
+        }
+        if let Some(f) = channel_send_failures {
+            if !page_restarted && self.last.channel_send_failures.is_some_and(|prev| f > prev) {
+                events.push("channel_send_failure");
+            }
+            self.last.channel_send_failures = Some(f);
+        }
+
+        self.last.initialized = true;
+        self.last.connection = state.connection;
+        self.last.phase = phase.clone();
+        self.last.last_code = last_code.clone();
+        self.last.starts = starts;
+        self.last.closes = closes;
+        self.last.launches = launches;
+        self.last.ack_timeouts = ack_timeouts;
+        self.last.ping_timeouts = ping_timeouts;
+
+        if events.is_empty() {
+            return None;
+        }
+
+        let mut record = serde_json::Map::new();
+        record.insert("at".into(), json!(at_ms));
+        record.insert("events".into(), json!(events));
+        record.insert("connection".into(), json!(state.connection));
+        if !phase.is_null() {
+            record.insert("phase".into(), phase);
+        }
+        let include_last_code = !last_code.is_null()
+            && (state.connection != Connection::Connected
+                || events.iter().any(|e| {
+                    matches!(
+                        *e,
+                        "code"
+                            | "ack_timeout"
+                            | "ping_timeout"
+                            | "transport_close"
+                            | "session_start"
+                    )
+                }));
+        if include_last_code {
+            record.insert("lastCode".into(), last_code);
+        }
+        if !diag["recoveryLayer"].is_null() {
+            record.insert("recoveryLayer".into(), diag["recoveryLayer"].clone());
+        }
+        record.insert("starts".into(), json!(starts));
+        record.insert("closes".into(), json!(closes));
+        record.insert("launches".into(), json!(launches));
+        record.insert("ackTimeouts".into(), json!(ack_timeouts));
+        record.insert("pingTimeouts".into(), json!(ping_timeouts));
+        if !diag["exitCode"].is_null() {
+            record.insert("exitCode".into(), diag["exitCode"].clone());
+        }
+        if !diag["signal"].is_null() {
+            record.insert("signal".into(), diag["signal"].clone());
+        }
+        let mode = enum_evidence(
+            &view,
+            "mode",
+            &[
+                "idle",
+                "thinking",
+                "working",
+                "attention",
+                "complete",
+                "offline",
+                "error",
+                "sleep",
+            ],
+        );
+        if !mode.is_null() {
+            record.insert("mode".into(), mode);
+        } else if !view["agentMode"].is_null() {
+            record.insert("mode".into(), view["agentMode"].clone());
+        }
+        if let Some(active) = view["activeSessions"].as_u64() {
+            record.insert("activeSessions".into(), json!(active));
+        }
+        if let Some(visible) = page_visible {
+            record.insert("visible".into(), json!(visible));
+        }
+        if let Some(created_at) = page_created_at {
+            record.insert("pageCreatedAt".into(), json!(created_at));
+        }
+        if let Some(prev) = prev_created_at {
+            record.insert("prevPageCreatedAt".into(), json!(prev));
+        }
+        if let Some(received) = view["received"].as_u64() {
+            record.insert("received".into(), json!(received));
+        }
+        if let Some(frames) = view["drawing"]["frames"].as_u64() {
+            record.insert("frames".into(), json!(frames));
+        }
+        if let Some(c) = channel_closes {
+            record.insert("channelCloses".into(), json!(c));
+        }
+        if let Some(e) = channel_errors {
+            record.insert("channelErrors".into(), json!(e));
+        }
+        if let Some(f) = channel_send_failures {
+            record.insert("channelSendFailures".into(), json!(f));
+        }
+        let entry = Value::Object(record);
+        if let Ok(line) = serde_json::to_string(&entry) {
+            self.push_raw(line);
+        }
+        Some(entry)
+    }
+
+    fn record_worker_stopped(&mut self, at_ms: u64) {
+        let entry = json!({
+            "at": at_ms,
+            "events": ["worker_stopped"],
+            "connection": Connection::Error,
+            "starts": self.last.starts,
+            "closes": self.last.closes,
+        });
+        if let Ok(line) = serde_json::to_string(&entry) {
+            self.push_raw(line);
+        }
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for line in &self.entries {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.into_bytes()
+    }
 }
 pub fn start(shared: Shared, app: tauri::AppHandle) {
     let (root, node) = runtime_paths();
@@ -330,18 +676,29 @@ pub fn start(shared: Shared, app: tauri::AppHandle) {
         Ok(mut child) => {
             let output = child.stdout.take().expect("piped stdout");
             let input = child.stdin.take().expect("piped stdin");
+            let shutting_down = Arc::new(AtomicBool::new(false));
+            let reader_shutting_down = shutting_down.clone();
             if let Ok(mut s) = shared.lock() {
                 s.worker = RuntimeClient {
                     child: Some(child),
                     input: Some(input),
+                    shutting_down,
                 };
             }
             let reader_state = shared.clone();
             let tray_app = app.clone();
+            let (health_path, events_path) = {
+                let s = shared.lock().unwrap();
+                (
+                    s.config.with_file_name("health.json"),
+                    s.config.with_file_name("events.jsonl"),
+                )
+            };
             std::thread::spawn(move || {
                 let mut last_battery_notice = 0;
                 let mut last_health =
                     std::time::Instant::now() - std::time::Duration::from_secs(10);
+                let mut event_log = DiagnosticEventLog::load(&events_path);
                 for line in BufReader::new(output).lines() {
                     let Ok(line) = line else {
                         break;
@@ -350,16 +707,18 @@ pub fn start(shared: Shared, app: tauri::AppHandle) {
                         continue;
                     }
                     if let Ok(RuntimeEvent::State(state)) = serde_json::from_str(&line) {
+                        let health_bytes = if last_health.elapsed().as_secs() >= 10 {
+                            last_health = std::time::Instant::now();
+                            serde_json::to_vec(&health(&state)).ok()
+                        } else {
+                            None
+                        };
+                        let event_bytes = event_log
+                            .record(&state, now_epoch_ms())
+                            .map(|_| event_log.to_bytes());
                         let Ok(mut s) = reader_state.lock() else {
                             break;
                         };
-                        if last_health.elapsed().as_secs() >= 10 {
-                            if let Ok(bytes) = serde_json::to_vec(&health(&state)) {
-                                let _ =
-                                    vault::write(&s.config.with_file_name("health.json"), &bytes);
-                            }
-                            last_health = std::time::Instant::now();
-                        }
                         let alert = state.fields.get("lowBattery");
                         let sequence = alert
                             .and_then(|v| v.get("sequence"))
@@ -376,6 +735,12 @@ pub fn start(shared: Shared, app: tauri::AppHandle) {
                         let language = crate::i18n::current(&s.prefs.language);
                         services::accept_runtime(&mut s, state);
                         drop(s);
+                        if let Some(bytes) = health_bytes {
+                            let _ = vault::write(&health_path, &bytes);
+                        }
+                        if let Some(bytes) = event_bytes {
+                            let _ = vault::write_with(&events_path, &bytes, false);
+                        }
                         if notice {
                             last_battery_notice = sequence;
                             if let Some(percent) = percent {
@@ -392,6 +757,10 @@ pub fn start(shared: Shared, app: tauri::AppHandle) {
                         }
                         crate::app::schedule_tray_refresh(&tray_app);
                     }
+                }
+                if !reader_shutting_down.load(Ordering::SeqCst) {
+                    event_log.record_worker_stopped(now_epoch_ms());
+                    let _ = vault::write_with(&events_path, &event_log.to_bytes(), false);
                 }
                 if let Ok(mut s) = reader_state.lock() {
                     s.worker.input = None;
@@ -464,8 +833,9 @@ pub(crate) fn runtime_paths() -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[cfg(test)]
 mod tests {
-    use super::health;
-    use crate::protocol::{BandAck, RuntimeState};
+    use super::{health, DiagnosticEventLog};
+    use crate::protocol::{BandAck, Connection, RuntimeState};
+    use crate::vault;
     use serde_json::json;
 
     #[test]
@@ -580,5 +950,195 @@ mod tests {
         assert!(view["operation"].get("target").is_none());
         assert!(!view.to_string().contains("synthetic-private-value"));
         assert!(health(&RuntimeState::default())["operation"].is_null());
+    }
+
+    #[test]
+    fn event_log_records_only_sanitized_transitions_and_detects_band_restart_across_gaps() {
+        let mut log = DiagnosticEventLog::new(4);
+        let mut state = RuntimeState {
+            connection: Connection::Connected,
+            ack: Some(BandAck {
+                fields: serde_json::from_value(json!({
+                    "mode": "working",
+                    "received": 10,
+                    "pageLifecycle": {"createdAt": 1000, "created": 1, "destroyed": 0, "visible": 1},
+                    "drawing": {"frames": 50},
+                    "private": "synthetic-private-value"
+                }))
+                .unwrap(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.fields.insert(
+            "agent".into(),
+            json!({"state": "working", "activeSessions": 4, "private": "synthetic-private-value"}),
+        );
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "phase": "connected", "recoveryLayer": "none",
+                "channelLifecycle": {"closes": 0, "errors": 0, "sendFailures": 0}
+            }),
+        );
+
+        let first = log
+            .record(&state, 100)
+            .expect("initial active session recorded");
+        assert_eq!(first["activeSessions"], 4);
+        assert_eq!(first["mode"], "working");
+        assert_eq!(first["pageCreatedAt"], 1000);
+        assert!(!first.to_string().contains("synthetic-private-value"));
+
+        // Steady-state heartbeats with only received/frames advancing must not spam the log.
+        state
+            .ack
+            .as_mut()
+            .unwrap()
+            .fields
+            .insert("received".into(), json!(11));
+        assert!(log.record(&state, 102).is_none());
+
+        // Disconnect clears ack temporarily, then reconnect receives a brand-new band createdAt.
+        state.connection = Connection::Retrying;
+        state.ack = None;
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 1, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "phase": "transport_closed", "lastCode": "bluetooth_link_closed", "exitCode": 1,
+                "recoveryLayer": "transport"
+            }),
+        );
+        let drop_event = log.record(&state, 200).expect("disconnect recorded");
+        assert_eq!(drop_event["lastCode"], "bluetooth_link_closed");
+        assert_eq!(drop_event["exitCode"], 1);
+        assert_eq!(drop_event["activeSessions"], 4);
+
+        state.connection = Connection::Connected;
+        state.ack = Some(BandAck {
+            fields: serde_json::from_value(json!({
+                "mode": "working",
+                "received": 1,
+                "pageLifecycle": {"createdAt": 2000, "created": 1, "destroyed": 0, "visible": 1},
+                "drawing": {"frames": 5}
+            }))
+            .unwrap(),
+            ..Default::default()
+        });
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 2, "closes": 1, "launches": 2, "ackTimeouts": 0, "pingTimeouts": 0,
+                "phase": "connected", "recoveryLayer": "none"
+            }),
+        );
+        let restart_event = log.record(&state, 300).expect("restart recorded");
+        let events = restart_event["events"].as_array().unwrap();
+        assert!(events.iter().any(|e| e == "band_page_restarted"));
+        assert_eq!(restart_event["prevPageCreatedAt"], 1000);
+        assert_eq!(restart_event["pageCreatedAt"], 2000);
+
+        // Ring buffer stays bounded to limit and persists across reload with createdAt continuity.
+        for step in 0..5 {
+            state.ack.as_mut().unwrap().fields.insert(
+                "pageLifecycle".into(),
+                json!({"createdAt": 2000, "created": 1, "destroyed": 0, "visible": step % 2}),
+            );
+            log.record(&state, 400 + step);
+        }
+        assert_eq!(log.entries.len(), 4);
+
+        let dir = std::env::temp_dir().join(format!("buddy-events-test-{}", std::process::id()));
+        let path = dir.join("events.jsonl");
+        vault::write_with(&path, &log.to_bytes(), false).unwrap();
+        let mut reloaded = DiagnosticEventLog::load(&path);
+        assert_eq!(reloaded.entries.len(), 4);
+        state.ack.as_mut().unwrap().fields.insert(
+            "pageLifecycle".into(),
+            json!({"createdAt": 3000, "created": 1, "destroyed": 0, "visible": 1}),
+        );
+        let post_reload = reloaded
+            .record(&state, 500)
+            .expect("restart detected after reload");
+        assert!(post_reload["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "band_page_restarted"));
+        assert_eq!(post_reload["prevPageCreatedAt"], 2000);
+        assert_eq!(post_reload["pageCreatedAt"], 3000);
+        let _ = vault::delete(&path);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn event_log_baselines_historical_channel_counters_records_channel_errors_and_suppresses_stale_last_code(
+    ) {
+        let mut log = DiagnosticEventLog::new(10);
+        // Initial disconnected frame initializes watermark before any ACK arrives.
+        assert!(log.record(&RuntimeState::default(), 10).is_none());
+
+        // First ACK carrying historical channel counters must not fire false channel_close/send_failure events.
+        let mut state = RuntimeState {
+            connection: Connection::Connected,
+            ack: Some(BandAck {
+                fields: serde_json::from_value(json!({
+                    "mode": "idle",
+                    "received": 605,
+                    "pageLifecycle": {"createdAt": 1000, "created": 1, "destroyed": 0, "visible": 1},
+                    "drawing": {"frames": 100}
+                }))
+                .unwrap(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "phase": "connected", "lastCode": "ack_timeout", "recoveryLayer": "none",
+                "channelLifecycle": {"closes": 2, "errors": 1, "sendFailures": 3}
+            }),
+        );
+        let first = log.record(&state, 20).expect("connection event recorded");
+        let first_events = first["events"].as_array().unwrap();
+        assert!(!first_events.iter().any(|e| e == "channel_close"));
+        assert!(!first_events.iter().any(|e| e == "channel_error"));
+        assert!(!first_events.iter().any(|e| e == "channel_send_failure"));
+
+        // A real subsequent channel error increment records channel_error and channelErrors.
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "phase": "connected", "lastCode": "ack_timeout", "recoveryLayer": "none",
+                "channelLifecycle": {"closes": 2, "errors": 2, "sendFailures": 3}
+            }),
+        );
+        let err_event = log
+            .record(&state, 30)
+            .expect("channel error increment recorded");
+        assert!(err_event["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "channel_error"));
+        assert_eq!(err_event["channelErrors"], 2);
+
+        // Healthy band_hide while connected must not repeat a stale historical lastCode.
+        state.ack.as_mut().unwrap().fields.insert(
+            "pageLifecycle".into(),
+            json!({"createdAt": 1000, "created": 1, "destroyed": 0, "visible": 0}),
+        );
+        let hide_event = log.record(&state, 40).expect("band_hide recorded");
+        assert!(hide_event["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "band_hide"));
+        assert!(hide_event.get("lastCode").is_none());
     }
 }

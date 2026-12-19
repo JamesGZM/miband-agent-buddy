@@ -32,4 +32,7 @@ test('battery events update charging before device info, poll while paused and r
 test('charging fallback is queried within a few seconds while activity synchronization is paused',async t=>{
   const h=runtimeHarness();t.after(()=>h.runtime.stop());await h.connect();await h.runtime.dispatch({op:'pause',value:true});
   await h.clock.advance(6000);assert.equal(h.calls.filter(c=>c.id==='battery-poll').length,1);
+  // Subsequent steady-state polls back off to 30 seconds to avoid hammering RFCOMM.
+  await h.clock.advance(20000);assert.equal(h.calls.filter(c=>c.id==='battery-poll').length,1);
+  await h.clock.advance(12000);assert.equal(h.calls.filter(c=>c.id==='battery-poll').length,2);
 });

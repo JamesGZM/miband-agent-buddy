@@ -73,3 +73,96 @@ test('a timed-out probe result cannot satisfy or fail a later probe in the same 
   h.children[0].event({event:'result',id:probes()[1].id,ok:false});
   assert.equal(h.children[0].killed,1);
 });
+
+test('reconnect clears stale operationError and prior channelLifecycle while preserving firstAnomaly',async t=>{
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'&&h.children.length===1)child.later(ack(c.payload,{
+      capabilities:{channelLifecycle:true},
+      channelLifecycle:{state:'open',opens:2,closes:1,firstReason:'closed',firstAt:100},
+    }));
+  }});t.after(()=>h.runtime.stop());
+  await h.connect();await h.clock.advance(4000);
+  assert.equal(h.state.diagnostics.channelLifecycle.state,'open');
+  const first=structuredClone(h.state.diagnostics.firstAnomaly);
+  h.children[0].event({event:'error',code:'bluetooth_link_closed',message:'closed'});
+  assert.equal(h.state.operationError,'bluetooth_link_closed');
+  h.children[0].handlers.onClose({code:1,signal:null});
+  await h.clock.advance(3000);
+  assert.equal(h.children.length,2);
+  assert.equal(h.state.operationError,null);
+  assert.equal(h.state.diagnostics.channelLifecycle,null);
+  assert.deepEqual(h.state.diagnostics.firstAnomaly,{...first,exitCode:1,signal:null});
+});
+
+test('compact ACK negotiation merges sticky fields and falls back to full ACK after timeout',async t=>{
+  let drop=false;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'){
+      if(drop){drop=false;return;}
+      if(c.payload.compactAck){
+        child.later({event:'ack',ack:{v:1,type:'ack',session:c.payload.session,seq:c.payload.seq,keepScreen:'on',received:c.payload.seq,mode:'idle',buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,drawing:{frames:10+c.payload.seq}}});
+      }else{
+        child.later(ack(c.payload,{
+          appVersion:'0.5.22',keepScreen:'on',buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+          wakeDisplay:{id:c.payload.wakeId,remainingMs:20000,active:false},
+          capabilities:{compactAck:true,channelLifecycle:true,activityHold:true},
+          pageLifecycle:{created:1,createdAt:1000,visible:1},
+          channelLifecycle:{state:'open',opens:1,closes:0},
+          drawing:{frames:10,capabilities:{renderer:'native-border'}},
+        }));
+      }
+    }
+  }});t.after(()=>h.runtime.stop());
+  await h.connect();await h.clock.advance(8000);
+  const snaps=()=>h.calls.filter(c=>c.op==='snapshot').map(c=>c.payload);
+  assert.equal(snaps()[0].compactAck,undefined);
+  assert.ok(snaps().slice(1).some(s=>s.compactAck===true));
+  assert.equal(h.state.ack.appVersion,'0.5.22');
+  assert.equal(h.state.ack.capabilities.compactAck,true);
+  assert.equal(h.state.ack.pageLifecycle.visible,1);
+  assert.equal(h.state.ack.drawing.capabilities.renderer,'native-border');
+
+  // After a missed ACK, the retry requests a full ACK instead of compactAck.
+  drop=true;
+  const before=snaps().length;
+  await h.clock.advance(14000);
+  const retrySnap=snaps().slice(before).find(s=>s.seq>snaps()[before].seq);
+  assert.ok(retrySnap);
+  assert.equal(retrySnap.compactAck,undefined);
+});
+
+test('hidden idle snapshots throttle to 8 seconds (below band 10 s staleness) and flush immediately when activity starts',async t=>{
+  let visible=1;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot')child.later(ack(c.payload,{
+      keepScreen:visible?'on':'off',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+      wakeDisplay:{id:c.payload.wakeId||null,remainingMs:visible?20000:0,active:false},
+      pageLifecycle:{created:1,createdAt:1000,visible},
+      capabilities:{compactAck:true,activityHold:true},
+    }));
+  }});t.after(()=>h.runtime.stop());
+  await h.connect();await h.clock.advance(6000);
+  visible=0;await h.clock.advance(4000);
+  assert.equal(h.state.ack.pageLifecycle.visible,0);
+  const countBefore=h.calls.filter(c=>c.op==='snapshot').length;
+  const times=[];
+  for(let s=0;s<24;s+=2){
+    const prev=h.calls.filter(c=>c.op==='snapshot').length;
+    await h.clock.advance(2000);
+    if(h.calls.filter(c=>c.op==='snapshot').length>prev)times.push(h.clock.now());
+  }
+  const sentWhileHiddenIdle=h.calls.filter(c=>c.op==='snapshot').length-countBefore;
+  assert.equal(sentWhileHiddenIdle,3,'24 s hidden+idle sends 3 heartbeats at 8 s cadence');
+  for(let i=1;i<times.length;i++)assert.equal(times[i]-times[i-1],8000);
+
+  // Starting a task bypasses hidden-idle throttling immediately.
+  const beforeActivity=h.calls.filter(c=>c.op==='snapshot').length;
+  h.activity('working');
+  await h.clock.advance(4000);
+  assert.ok(h.calls.filter(c=>c.op==='snapshot').length>beforeActivity);
+});

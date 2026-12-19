@@ -16,18 +16,13 @@
         <progress for="{{ tipArcs }}" tid="id" class="shape" percent="{{ $item.percent }}" type="arc" show="{{ $item.visible }}" style="{{ $item.style }}"></progress>
       </stack>
       <stack class="paint-layer" show="{{ pageIndex === 0 }}">
-        <scroll for="{{ borderBase }}" tid="id" class="border-window" style.static="{{ $item.style }}" scroll-x="false" scroll-y="false" bounces="false">
-          <div class="whole-border" style.static="{{ $item.borderStyle }}"></div>
-        </scroll>
-      </stack>
-      <div id="buddy-border-breath" class="whole-border breath" show="{{ pageIndex === 0 }}" style="border-color: {{ breathColor }};"></div>
-      <stack class="paint-layer" show="{{ pageIndex === 0 }}">
-        <scroll for="{{ borderBodies }}" tid="id" class="border-window" style="{{ $item.style }}" show="{{ $item.visible }}" scroll-x="false" scroll-y="false" bounces="false">
+        <scroll for="{{ borderBase }}" tid="id" class="border-window" style="{{ $item.style }}" show="{{ $item.visible }}" scroll-x="false" scroll-y="false" bounces="false">
           <div class="whole-border" style="{{ $item.borderStyle }}"></div>
         </scroll>
       </stack>
+      <div id="buddy-border-breath" class="whole-border breath" show="{{ pageIndex === 0 && breathVisible }}" style="border-color: {{ breathColor }};"></div>
       <stack class="paint-layer" show="{{ pageIndex === 0 }}">
-        <scroll for="{{ borderTips }}" tid="id" class="border-window" style="{{ $item.style }}" show="{{ $item.visible }}" scroll-x="false" scroll-y="false" bounces="false">
+        <scroll for="{{ borderBodies }}" tid="id" class="border-window" style="{{ $item.style }}" show="{{ $item.visible }}" scroll-x="false" scroll-y="false" bounces="false">
           <div class="whole-border" style="{{ $item.borderStyle }}"></div>
         </scroll>
       </stack>
@@ -55,7 +50,7 @@ var geometry=require('../../common/generated/geometry');
 export default {
   private: {
     pageIndex: 0,
-    borderBase: [], borderBodies: [], borderTips: [], breathColor: 'rgba(0,0,0,0)',
+    borderBase: [], borderBodies: [], breathVisible: false, breathColor: 'rgba(0,0,0,0)',
     drawRects: [], drawArcs: [], drawCapsules: [], tipRects: [], tipArcs: [], baseRects: [], baseArcs: [], baseCapsules: [], glyphRects: [], glyphColor: "#000000", glyphStyle: "left:0px;top:0px;width:1px;height:1px;",
     cpuText: '—', memoryText: '—', diskText: '—', memoryDetail: '—', diskDetail: '—'
   },

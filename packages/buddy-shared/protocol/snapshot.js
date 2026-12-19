@@ -50,6 +50,7 @@ function decodeMessage(raw) {
       (msg.bandBrightness !== undefined && (typeof msg.bandBrightness!=='number'||!isFinite(msg.bandBrightness)||msg.bandBrightness%1!==0||msg.bandBrightness<0||msg.bandBrightness>255)) ||
       (msg.buddyFps !== undefined && (typeof msg.buddyFps!=='number'||!isFinite(msg.buddyFps)||msg.buddyFps%1!==0||msg.buddyFps<10||msg.buddyFps>30)) ||
       (msg.powerSaving !== undefined && typeof msg.powerSaving !== 'boolean') ||
+      (msg.compactAck !== undefined && typeof msg.compactAck !== 'boolean') ||
       (msg.command != null && msg.command !== 'exit') ||
       (msg.page != null && msg.page !== 0 && msg.page !== 1) ||
       (msg.mode !== undefined && msg.mode !== null && ['idle','thinking','working','attention','complete','sleep','offline','error'].indexOf(msg.mode) < 0)) {

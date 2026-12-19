@@ -93,9 +93,13 @@ test('snapshot bursts ACK immediately but paint only the latest host plan at the
   assert.equal(sent.at(-1).mode,'attention');assert.equal(sent.at(-1).seq,112);
   assert.equal(page.diagnostics().frames,frames+1);
   await clock.advance(100);
-  assert.ok(page.borderBase.every(node=>node.borderStyle.includes('#EBA270')));
+  const visibleBase=page.borderBase.filter(node=>node.visible);
+  assert.ok(visibleBase.length>0&&visibleBase.every(node=>node.borderStyle.includes('#EBA270')));
+  nodes.forEach((node,idx)=>assert.equal(page.borderBase[idx].id,node.id,'palette switches reuse stable borderBase slot ids'));
   assert.equal(page.diagnostics().frames,frames+2);
+  const pooledSlots=page.borderBase.length;
   send(113,{page:1});assert.equal(page.pageIndex,1);
+  assert.equal(page.borderBase.length,pooledSlots,'page switches keep borderBase scroll slots pooled');
   assert.equal(page.diagnostics().frames,frames+3,'page switches remain immediate');
   page.onHide();const hiddenFrames=page.diagnostics().frames;
   for(let seq=114;seq<=130;seq++)send(seq,{page:0});
