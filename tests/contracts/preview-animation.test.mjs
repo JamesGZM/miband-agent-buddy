@@ -84,6 +84,7 @@ test('cold preview paints complete geometry immediately without image decoding',
  const initial=[...h.layers];h.state.theme='claude';h.preview.draw();assert.equal(h.paints,2);assert.notDeepEqual(h.layers,initial);
  assert.ok(h.layers.includes('#EBA270'));assert.equal(h.images.length,0);
  h.state.theme='deepseek';h.preview.draw();assert.ok(h.layers.includes('#7E95FF'));assert.ok(!h.layers.includes('#EBA270'));
+ h.state.theme='gemini';h.preview.draw();assert.ok(h.layers.includes('#C4A7FF'));assert.ok(!h.layers.includes('#7E95FF'));
 });
 test('unavailable drawing context reports error without clearing the last frame',t=>{
  const h=harness(t),before=h.paints;h.canvas.getContext=()=>null;h.preview.draw();
@@ -123,7 +124,7 @@ test('preview applies task colors on the original ring and never draws task text
  const attention=[...h.layers];h.state.runtime.agent.sessionCounts={thinking:1,working:0,attention:0};h.preview.draw();assert.deepEqual(h.layers,attention);
  h.state.runtime.agent.state='working';h.state.runtime.agent.sessionCounts={thinking:1,working:1,attention:0};h.preview.draw();
  const multi=[...h.layers];h.state.runtime.agent.sessionCounts={thinking:1,working:0,attention:0};h.preview.draw();assert.notDeepEqual(h.layers,multi);
- for(const theme of ['chatgpt','claude','deepseek'])for(const mode of ['idle','thinking','working','attention']){
+ for(const theme of ['gemini','chatgpt','claude','deepseek'])for(const mode of ['idle','thinking','working','attention']){
   h.state.theme=theme;h.state.runtime.agent.state=mode;
   for(let i=0;i<100;i++){h.setTime(i*40);h.preview.draw();}
  }
@@ -203,4 +204,29 @@ test('legacy native preview breathes without mutating its cached task palette',t
  h.state.runtime.ack.drawing.animationEnabled=false;h.preview.draw();const still=h.pixel(245.5,8.5);
  h.state.runtime.ack.drawing.elapsedMs=2000;h.preview.draw();assert.equal(h.pixel(245.5,8.5),still);
  assert.equal(still.toUpperCase(),'#728BFF');
+});
+
+test('preview respects negotiated maxStaleMs and idleSync without losing phase sync or resource metrics at 10 s',t=>{
+ const h=harness(t);
+ h.state.bandPage=1;
+ h.state.runtime.lastAckAt=1000;
+ h.state.runtime.metrics={sampledAt:15000,cpu:42,memory:{usedBytes:8*2**30,totalBytes:16*2**30,percent:50},disk:{usedBytes:60e9,totalBytes:100e9,percent:60}};
+
+ // Legacy Buddy without maxStaleMs clears stale metrics after 10 s.
+ h.setTime(15000);
+ h.state.runtime.ack={mode:'idle',settingsApplied:true,drawing:{effectiveFps:10,elapsedMs:1000}};
+ h.preview.draw();
+ assert.ok(!h.texts.includes('42%'),'legacy ACK > 10 s is treated as stale');
+
+ // Negotiated maxStaleMs keeps metrics and band-applied FPS fresh across the 10 s steady cadence.
+ h.state.runtime.ack={mode:'thinking',settingsApplied:true,capabilities:{maxStaleMs:60000,idleSync:true},pageLifecycle:{visible:1},drawing:{effectiveFps:10,elapsedMs:1000}};
+ h.preview.draw();
+ assert.ok(h.texts.includes('42%'),'negotiated maxStaleMs keeps metrics visible past 10 s');
+ assert.equal([...h.timers.values()][0].delay,100,'band effectiveFps stays active past 10 s');
+
+ // Hidden idleSync keeps desktop resource metrics live even minutes after the last band ACK.
+ h.setTime(180000);
+ h.state.runtime.ack={mode:'idle',settingsApplied:true,capabilities:{maxStaleMs:60000,idleSync:true},pageLifecycle:{visible:0},drawing:{effectiveFps:10,elapsedMs:1000}};
+ h.preview.draw();
+ assert.ok(h.texts.includes('42%'),'hidden idleSync keeps resource preview live while online');
 });

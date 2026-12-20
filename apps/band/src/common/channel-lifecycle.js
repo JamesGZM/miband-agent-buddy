@@ -1,5 +1,5 @@
 // Vela owns connection establishment. Keep one ACK, never a delivery queue.
-function createChannelLifecycle(channel, now, schedule, cancel) {
+function createChannelLifecycle(channel, now, schedule, cancel, onOpen) {
   var alive=true, latest=null, serial=0, query=0, deadline=null, replay=false, established=false;
   var evidence={state:'unknown',opens:0,closes:0,errors:0,sendFailures:0,replays:0,readyChecks:0,readySupported:typeof channel.getReadyState==='function'};
   function code(value){return typeof value==='number'&&isFinite(value)&&value%1===0&&value>=0&&value<=65535?value:null;}
@@ -31,10 +31,11 @@ function createChannelLifecycle(channel, now, schedule, cancel) {
   }
   channel.onopen=function(event){
     if(!alive)return;
-    var wasOpen=evidence.state==='open';retireCheck();
+    var wasOpen=evidence.state==='open',firstOpen=evidence.opens===0;retireCheck();
     established=true;evidence.state='open';evidence.opens++;evidence.openedAt=now();evidence.reconnected=!!(event&&event.isReconnected);
     // Duplicate open callbacks cannot amplify sends; a close/error rearms once.
     if(!wasOpen&&replay&&latest){replay=false;evidence.replays++;send(latest.ack,latest.success,latest.fail,true);}
+    if((!wasOpen||firstOpen)&&onOpen)onOpen();
     check();
   };
   channel.onclose=function(event){if(!alive)return;serial++;retireCheck();replay=true;evidence.state='closed';evidence.closes++;evidence.closedAt=now();failure('closed',event&&event.code);};

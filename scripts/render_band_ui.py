@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def render_thumbnails():
     assets = ROOT / 'apps/desktop/ui/assets'
     assets.mkdir(parents=True, exist_ok=True)
-    source = "const g=require('./packages/buddy-shared/presentation/geometry.js');console.log(JSON.stringify(['chatgpt','claude','deepseek'].map(theme=>({theme,frame:g.frame({theme,mode:'idle',seconds:0,still:true})}))));"
+    source = "const g=require('./packages/buddy-shared/presentation/geometry.js');console.log(JSON.stringify(['gemini','chatgpt','claude','deepseek'].map(theme=>({theme,frame:g.frame({theme,mode:'idle',seconds:0,still:true})}))));"
     scenes = json.loads(subprocess.check_output(['node', '-e', source], cwd=ROOT, text=True))
     scale = 4
     for scene in scenes:

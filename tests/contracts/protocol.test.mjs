@@ -171,3 +171,11 @@ test('compactAck snapshot hint accepts only additive booleans',()=>{
   for(const value of [true,false])assert.equal(decodeMessage(JSON.stringify({...base,compactAck:value})).compactAck,value);
   for(const value of [null,0,1,'true',{},[]])assert.throws(()=>decodeMessage(JSON.stringify({...base,compactAck:value})));
 });
+
+test('staleMs snapshot hint accepts only bounded integers from 10000 to 60000',()=>{
+  const require=createRequire(import.meta.url);
+  const {decodeMessage}=require('../../packages/buddy-shared/protocol/snapshot.js');
+  const base={v:1,type:'snapshot',session:'stale',seq:1,text:'',value:0,cpu:0};
+  for(const value of [10000,30000,60000])assert.equal(decodeMessage(JSON.stringify({...base,staleMs:value})).staleMs,value);
+  for(const value of [null,0,9999,60001,10000.5,'30000',true,{}])assert.throws(()=>decodeMessage(JSON.stringify({...base,staleMs:value})));
+});

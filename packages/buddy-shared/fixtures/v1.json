@@ -87,6 +87,7 @@
       "activityRing": true,
       "maxWakeHoldMs": 1800000,
       "themes": [
+        "gemini",
         "chatgpt",
         "claude",
         "deepseek"
@@ -101,6 +102,8 @@
         "long"
       ],
       "maxActivityHoldMs": 120000,
+      "maxStaleMs": 60000,
+      "idleSync": true,
       "compactAck": true,
       "channelLifecycle": true
     },
@@ -358,6 +361,7 @@
           "activityRing": true,
           "maxWakeHoldMs": 1800000,
           "themes": [
+            "gemini",
             "chatgpt",
             "claude",
             "deepseek"
@@ -372,6 +376,8 @@
             "long"
           ],
           "maxActivityHoldMs": 120000,
+          "maxStaleMs": 60000,
+          "idleSync": true,
           "compactAck": true,
           "channelLifecycle": true
         },
@@ -475,6 +481,7 @@
         "activityRing": true,
         "maxWakeHoldMs": 1800000,
         "themes": [
+          "gemini",
           "chatgpt",
           "claude",
           "deepseek"
@@ -489,6 +496,8 @@
           "long"
         ],
         "maxActivityHoldMs": 120000,
+        "maxStaleMs": 60000,
+        "idleSync": true,
         "compactAck": true,
         "channelLifecycle": true
       },
@@ -605,6 +614,10 @@
     {
       "operation": "theme",
       "value": "deepseek"
+    },
+    {
+      "operation": "theme",
+      "value": "gemini"
     },
     {
       "operation": "wake_hold",

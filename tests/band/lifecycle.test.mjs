@@ -54,7 +54,7 @@ test('received message is ACKed once and becomes stale after 10 seconds', () => 
   assert.equal(page.diagnostics().received, 1);
   assert.equal(page.cpuText, '0%');
   assert.equal(sent[0].data.appVersion, '0.5.5');
-  assert.deepEqual(sent[0].data.capabilities, {maxWakeHoldMs: 1800000, maxActivityHoldMs: 120000, themes: ['chatgpt', 'claude', 'deepseek'], page: true, activityHold: true, activityRing: true, powerSaving: true, buddyFps: true, compactAck: true, channelLifecycle: true});
+  assert.deepEqual(sent[0].data.capabilities, {maxWakeHoldMs: 1800000, maxActivityHoldMs: 120000, maxStaleMs: 60000, idleSync: true, themes: ['gemini', 'chatgpt', 'claude', 'deepseek'], page: true, activityHold: true, activityRing: true, powerSaving: true, buddyFps: true, compactAck: true, channelLifecycle: true});
   assert.equal(typeof sent[0].data, 'object');
   assert.equal(sent[0].data.keepScreen, 'on');
   sent[0].success();
@@ -427,7 +427,7 @@ test('moving glyph bounds exclude the outer ring without changing any pixel posi
  const geometry=require('../../packages/buddy-shared/presentation/geometry.js');
  const {page,channel,setTime}=harness({keepScreen:false});page.onShow();
  let seq=0;
- for(const theme of ['chatgpt','claude','deepseek']){
+ for(const theme of ['gemini','chatgpt','claude','deepseek']){
   channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'glyph-bounds',seq:++seq,text:'',value:0,cpu:42,mode:'working',buddyTheme:theme,settingsRevision:seq,keepScreen:false})});
   for(let tick=0;tick<=10;tick++){
    setTime(1000+tick*100);page.tick();
@@ -576,5 +576,104 @@ test('borderBase reuses stable scroll slots across palette and page switches wit
  for(let n=1;n<=40;n++){setTime(1000+n*100);page.tick();}
  assert.equal(staticWrites,0,'animation frames must not mutate borderBase slots');
  assert.equal(splices,0,'borderBase must never splice or recreate native scroll widgets');
+ page.onDestroy();
+});
+
+test('negotiated staleMs extends freshness window and onShow/onopen send debounced hello sync hints',()=>{
+ const {page,channel,sent,setTime}=harness({keepScreen:false});
+ page.onShow();
+ assert.equal(sent.length,0,'channel not open yet');
+ channel.onopen({});
+ assert.equal(sent.length,1);
+ assert.deepEqual(sent[0].data,{v:1,type:'hello',visible:1});
+ channel.onopen({});
+ assert.equal(sent.length,1);
+
+ setTime(5000);
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'sync',seq:1,text:'',value:0,cpu:25,mode:'working',staleMs:30000})});
+ assert.equal(sent.length,2);
+ assert.equal(sent[1].data.type,'ack');
+ setTime(30000);
+ page.act('monitor');
+ assert.equal(page.cpuText,'25%');
+ assert.equal(sent.length,3,'switching to resource monitor under long staleMs pokes host for 2 s updates');
+ assert.deepEqual(sent[2].data,{v:1,type:'hello',visible:1});
+ setTime(35000);
+ page.tick();
+ assert.equal(page.cpuText,'—');
+ assert.equal(sent.length,4,'entering stale under long staleMs sends one recovery hello');
+ assert.deepEqual(sent[3].data,{v:1,type:'hello',visible:1});
+ setTime(40000);
+ page.tick();
+ assert.equal(sent.length,4,'stale recovery hello fires only once and does not loop');
+
+ page.onHide();
+ setTime(50000);
+ page.onShow();
+ assert.equal(sent.length,5);
+ assert.deepEqual(sent[4].data,{v:1,type:'hello',visible:1});
+ page.onHide();
+ setTime(51000);
+ page.onShow();
+ assert.equal(sent.length,5,'rapid hide+show inside 3 s debounce without host reply does not spam hello');
+ // Receiving a snapshot resets hello debounce so hide+show and monitor switches inside 3 s poke immediately.
+ setTime(60000);
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'sync',seq:2,text:'',value:0,cpu:25,mode:'idle',page:0,staleMs:30000})});
+ assert.equal(sent.length,6);
+ page.onHide();
+ setTime(61000);
+ page.onShow();
+ assert.equal(sent.length,7);
+ assert.deepEqual(sent[6].data,{v:1,type:'hello',visible:1});
+ setTime(61500);
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'sync',seq:3,text:'',value:0,cpu:30,mode:'idle',page:0,staleMs:30000})});
+ assert.equal(sent.length,8);
+ setTime(62000);
+ page.act('monitor');
+ assert.equal(sent.length,9,'snapshot reply clears hello debounce so immediate monitor switch pokes host');
+ assert.deepEqual(sent[8].data,{v:1,type:'hello',visible:1});
+ page.onDestroy();
+});
+
+test('channel close/reopen after prior ACK still sends hello on reopen or staleness without burning stalePoked while closed',()=>{
+ const {page,channel,sent,setTime}=harness({keepScreen:false});
+ page.onShow();
+ channel.onopen({});
+ assert.equal(sent.length,1);
+
+ // Receive a fresh snapshot and confirm its ACK so channel-lifecycle retains latest.
+ setTime(5000);
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'flap',seq:1,text:'',value:0,cpu:25,mode:'idle',staleMs:30000})});
+ sent.at(-1).success();
+ assert.equal(sent.length,2);
+
+ // Hide, flap the channel closed, and reopen the page before onopen fires.
+ page.onHide();
+ channel.onclose({code:1006});
+ setTime(8000);
+ page.onShow();
+ assert.equal(sent.length,2,'cannot send hello while channel is closed');
+
+ // Reconnecting replays latest ACK and still fires onOpen to send the pending hello immediately.
+ setTime(9000);
+ channel.onopen({isReconnected:true});
+ const afterReopen=sent.slice(2).map(item=>item.data);
+ assert.equal(afterReopen.filter(d=>d.type==='hello').length,1,'pending hello is sent immediately on channel reopen');
+
+ // If staleness occurs while the channel is closed, tick does not burn stalePoked before reopen.
+ setTime(10000);
+ channel.onmessage({data:JSON.stringify({v:1,type:'snapshot',session:'flap',seq:2,text:'',value:0,cpu:25,mode:'idle',staleMs:30000})});
+ sent.at(-1).success();
+ const beforeClosedStale=sent.length;
+ channel.onclose({code:1006});
+ setTime(45000);
+ page.tick();
+ assert.equal(sent.length,beforeClosedStale,'closed channel skips stale poke');
+ setTime(46000);
+ channel.onopen({isReconnected:true});
+ assert.equal(sent.slice(beforeClosedStale).filter(item=>item.data.type==='hello').length,1,'reopening while stale sends hello once');
+ setTime(50000);
+ page.tick();
+ assert.equal(sent.slice(beforeClosedStale).filter(item=>item.data.type==='hello').length,1,'does not repeat stale hello after reopen recovery');
  page.onDestroy();
 });

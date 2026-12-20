@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const require=createRequire(import.meta.url),ring=require('../../packages/buddy-shared/presentation/activity-ring.js'),g=require('../../packages/buddy-shared/presentation/geometry.js');
 const counts=thinking=>({thinking,working:0,attention:0});
 test('concurrent colors divide precisely the original capsule circumference',()=>{
- for(const theme of ['chatgpt','claude','deepseek'])for(let total=2;total<=6;total++){
+ for(const theme of ['gemini','chatgpt','claude','deepseek'])for(let total=2;total<=6;total++){
   const f=g.frame({theme,mode:'working',counts:counts(total),seconds:0});
   for(let slot=0;slot<total;slot++){
    const color=g.shade(ring.palettes[theme][slot],.32);
@@ -23,7 +23,7 @@ test('malformed counts and stale snapshots cannot add task colors',()=>{
  assert.deepEqual(g.frame({mode:'attention',counts:counts(128)}),g.frame({mode:'attention',counts:counts(6)}));
 });
 test('native concurrent animation keeps highlight topology fixed across the whole path',()=>{
- for(const theme of ['chatgpt','claude','deepseek'])for(const mode of ['thinking','working'])for(let total=1;total<=6;total++){
+ for(const theme of ['gemini','chatgpt','claude','deepseek'])for(const mode of ['thinking','working'])for(let total=1;total<=6;total++){
   let ids;
   for(let tick=0;tick<240;tick++){
    const scene=g.portrait(g.frame({native:true,theme,mode,counts:counts(total),seconds:tick/10}));
@@ -40,7 +40,7 @@ test('native concurrent animation keeps highlight topology fixed across the whol
 });
 test('cached ring layouts preserve colors and invalidate on task, theme and mode changes',()=>{
  const draw=g.createRenderer(),other=g.createRenderer();
- for(const native of [true,false])for(const theme of ['chatgpt','claude','deepseek'])for(const total of [2,6,1,3,128])for(const mode of ['working','thinking','attention','offline','complete','idle']){
+ for(const native of [true,false])for(const theme of ['gemini','chatgpt','claude','deepseek'])for(const total of [2,6,1,3,128])for(const mode of ['working','thinking','attention','offline','complete','idle']){
   for(const seconds of [0,.1,1,2.4,4,0]){
    const state={native,theme,mode,counts:counts(total),seconds};
    const actual=draw(state),expected=g.frame(state);assert.deepEqual(actual,expected);
@@ -87,7 +87,7 @@ test('production template contains geometry without bitmap animation or diagnost
  assert.doesNotMatch(s,/<image|activity-count|activity-label|CODE|probePercent|dotLeft/);
 });
 test('host compilation selects task colors and native rendering consumes the prepared result',()=>{
- for(const theme of ['chatgpt','claude','deepseek'])for(let total=1;total<=6;total++)for(const mode of ['thinking','working','attention','idle','complete']){
+ for(const theme of ['gemini','chatgpt','claude','deepseek'])for(let total=1;total<=6;total++)for(const mode of ['thinking','working','attention','idle','complete']){
   const colors=ring.colors(theme,mode,counts(total));
   assert.equal(colors.length,['thinking','working'].includes(mode)?total:1);
   assert.equal(colors[0],mode==='attention'?'#FFBD64':mode==='complete'?'#77EDBD':ring.palettes[theme][0]);
@@ -99,7 +99,7 @@ test('host compilation selects task colors and native rendering consumes the pre
  assert.ok(g.createRenderer()(state).arcs.length);
 });
 test('needs-user reminder overrides the whole ring and restores task colors without changing counts',()=>{
- for(const theme of ['chatgpt','claude','deepseek']){
+ for(const theme of ['gemini','chatgpt','claude','deepseek']){
   const tasks={thinking:2,working:2,attention:1},before=JSON.stringify(tasks);
   assert.deepEqual(ring.colors(theme,'attention',tasks),['#FFBD64']);
   for(const native of [true,false]){
@@ -112,7 +112,7 @@ test('needs-user reminder overrides the whole ring and restores task colors with
 });
 test('band and browser execute identical canonical geometry',async()=>{
  const consumers=[require('../../apps/band/src/common/generated/geometry.js'),(await import('../../apps/desktop/ui/assets/geometry.mjs')).default];
- for(const consumer of consumers)for(const theme of ['chatgpt','claude','deepseek'])for(const mode of ['thinking','working','attention','offline'])for(const page of [0,1]){
+ for(const consumer of consumers)for(const theme of ['gemini','chatgpt','claude','deepseek'])for(const mode of ['thinking','working','attention','offline'])for(const page of [0,1]){
   const input={theme,mode,page,seconds:1.5,counts:counts(4),values:{disk:77,memory:50,cpu:30}};
   assert.deepEqual(consumer.frame(input),g.frame(input));
  }

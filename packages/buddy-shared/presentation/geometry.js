@@ -2,13 +2,14 @@
 var ui=require('./native-ui');
 var activity=require('./activity-ring');
 var grids={
+  gemini:['0000001000000','0000001000000','0000011100000','0000011100000','0000111110000','0011111111100','1111111111111','0011111111100','0000111110000','0000011100000','0000011100000','0000001000000','0000001000000'],
   claude:['00100000000100','00110000001100','00011111111000','11111111111111','01111111111110','00111011011100','00111011011100','00111111111100','01111111111110','11001111110011','00011000011000'],
   deepseek:['000010100000000000','000001000000110011','000000000000011110','000111111100001100','001111111111001100','011111111111111000','110111111111110000','111111111111110000','011111111111100000','001111111111000000','000011111100000000']
 };
 var terminal=[[118,50],[138,50],[138,60],[150,60],[150,72],[162,72],[162,84],[176,84],[176,104],[162,104],[162,116],[150,116],[150,128],[138,128],[138,140],[118,140],[118,124],[130,124],[130,112],[142,112],[142,100],[154,100],[154,88],[142,88],[142,76],[130,76],[130,64],[118,64]];
 var glyphCache={};
 function glyph(theme) {
-  theme=theme==='claude'||theme==='deepseek'?theme:'chatgpt';
+  theme=theme==='gemini'||theme==='claude'||theme==='deepseek'?theme:'chatgpt';
   if(glyphCache[theme])return glyphCache[theme];
   var rects=[],grid=grids[theme],x,y;
   function add(left,top,width,height){rects.push({id:rects.length,left:left,top:top,width:width,height:height});}
@@ -200,7 +201,7 @@ function nativeResources(result,values) {
   return result;
 }
 function frame(state,cache,reuse,fullBorder) {
-  var result={rects:[],arcs:[]},theme=state.theme==='claude'||state.theme==='deepseek'?state.theme:'chatgpt';
+  var result={rects:[],arcs:[]},theme=state.theme==='gemini'||state.theme==='claude'||state.theme==='deepseek'?state.theme:'chatgpt';
   if(state.native){result.capsules=[];result.rings=0;result.glyphs=null;result.glyphTheme=theme;result.glyphColor='#000000';result.glyphLeft=0;}
   if(state.page===1&&state.native)return nativeResources(result,state.values);
   if(state.page===1){
@@ -216,15 +217,15 @@ function frame(state,cache,reuse,fullBorder) {
   var palette=state.colors||activity.colors(theme,mode,state.stale?null:state.counts);
   if(!fullBorder)petRing(result,palette,palette[0],palette.length,alpha,state.native||state.still?32:pose.level,cache,reuse);
   if(pose.loading&&!fullBorder){
-    var light=theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
-    var tip=theme==='claude'?'#FFE7CD':theme==='deepseek'?'#E6EBFF':'#E8F9FF';
+    var light=theme==='gemini'?'#C7B2FF':theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
+    var tip=theme==='gemini'?'#F3ECFF':theme==='claude'?'#FFE7CD':theme==='deepseek'?'#E6EBFF':'#E8F9FF';
     for(var n=0;n<pose.highlights;n++){
       var start=(pose.start+n*.5)%1;
       highlight(result,light,start,pose.fraction,'highlight:'+n+':body');highlight(result,tip,(start+pose.fraction-.025)%1,.025,'highlight:'+n+':tip');
     }
   }
-  var symbol=theme==='claude'?'#EBA270':theme==='deepseek'?'#7E95FF':'#A7F3FF';
-  if(mode==='offline')symbol=theme==='claude'?'#947F74':theme==='deepseek'?'#6C7A9C':'#8298B4';
+  var symbol=theme==='gemini'?'#C4A7FF':theme==='claude'?'#EBA270':theme==='deepseek'?'#7E95FF':'#A7F3FF';
+  if(mode==='offline')symbol=theme==='gemini'?'#8575A8':theme==='claude'?'#947F74':theme==='deepseek'?'#6C7A9C':'#8298B4';
   var cells=glyph(theme),offset=state.still?0:pose.offset;
   if(state.native){result.glyphs=cells;result.glyphColor=symbol;result.glyphLeft=offset;return result;}
   for(var j=0;j<cells.length;j++){
@@ -249,7 +250,7 @@ function portrait(scene,skip) {
     arc.left=192-arc.top-arc.size;arc.top=left;arc.start=(arc.start+90)%360;
   }
   if(scene.glyphs){
-    var theme=scene.glyphTheme==='claude'||scene.glyphTheme==='deepseek'?scene.glyphTheme:'chatgpt';
+    var theme=scene.glyphTheme==='gemini'||scene.glyphTheme==='claude'||scene.glyphTheme==='deepseek'?scene.glyphTheme:'chatgpt';
     if(!portraitGlyphCache[theme]){
       var cells=scene.glyphs,copy=[];
       for(i=0;i<cells.length;i++){
@@ -311,7 +312,7 @@ function createBorderRenderer() {
       else for(var slot=0;slot<palette.length;slot++)base=base.concat(borderWindows(slot/palette.length,1/palette.length,'tone:'+slot,palette[slot]));
       portraitBase=projectWindows(base);
     }
-    var bodies=[],light=theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
+    var bodies=[],light=theme==='gemini'?'#C7B2FF':theme==='claude'?'#EBA270':theme==='deepseek'?'#8FA2FF':'#94B5FF';
     function loading(target,start,fraction,id,color,enabled){
       var pieces=enabled?borderWindows(start,fraction,id,color):[];
       // Each short highlight crosses at most one half boundary. Keep two

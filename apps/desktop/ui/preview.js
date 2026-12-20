@@ -23,19 +23,27 @@ export function startPreview(getState, {
     disk: bandUI.createRingTransition(),
   };
   let previewStamp = null;
+  function ackFresh(r) {
+    if (!r?.lastAckAt) return false;
+    if (r.ack?.capabilities?.idleSync === true && r.ack?.pageLifecycle?.visible === 0) return true;
+    const maxStale = r.ack?.capabilities?.maxStaleMs;
+    const windowMs = Number.isInteger(maxStale) && maxStale >= 10000 ? Math.min(30000, maxStale) : 10000;
+    return wallNow() - r.lastAckAt < windowMs;
+  }
   function prepareFrame({runtime: r, theme, online, bandPage}, timestamp, mode) {
     const texts = [], values = {};
     const animation = `${theme}:${mode}`;
     if (animation !== animationKey) { animationKey = animation; animationAt = timestamp; }
     const receipt=r.ack?.drawing;
     const frozenPet=receipt?.animationEnabled===false&&bandPage===0;
-    const synced=online&&r.ack?.mode===mode&&Number.isFinite(receipt?.elapsedMs)&&receipt.elapsedMs>=0&&wallNow()-(r.lastAckAt||0)<10000;
+    const freshAck=ackFresh(r);
+    const synced=online&&r.ack?.mode===mode&&Number.isFinite(receipt?.elapsedMs)&&receipt.elapsedMs>=0&&freshAck;
     const elapsed = synced ? (receipt.elapsedMs+Math.max(0,wallNow()-r.lastAckAt))/1000 : Math.max(0,timestamp-animationAt)/1000;
     const t=frozenPet?0:elapsed;
     if(mode==='complete'&&elapsed>=4)mode='idle';
     if (bandPage === 1) {
       const m =
-        online && wallNow() - (r.lastAckAt || 0) < 10000 ? r.metrics : null;
+        online && freshAck ? r.metrics : null;
       const stamp = m?.sampledAt || 0;
       if (previewStamp !== stamp) {
         const fields = bandDisplay.fields(m, !m);
@@ -149,7 +157,7 @@ export function startPreview(getState, {
     const state=getState(),ack=state.runtime.ack;
     if(state.powerSaving===true)return 100;
     const applied=ack?.drawing?.effectiveFps;
-    if(state.online&&ack?.settingsApplied===true&&Number.isInteger(applied)&&applied>=10&&applied<=30&&wallNow()-(state.runtime.lastAckAt||0)<10000)return 1000/applied;
+    if(state.online&&ack?.settingsApplied===true&&Number.isInteger(applied)&&applied>=10&&applied<=30&&ackFresh(state.runtime))return 1000/applied;
     return bandUI.frameDelay(state.powerSaving,state.buddyFps);
   }
   function clearTick() {

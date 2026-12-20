@@ -95,6 +95,7 @@ pub fn supported(d: &Device) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuddyTheme {
+    Gemini,
     #[default]
     Chatgpt,
     Claude,
@@ -110,6 +111,7 @@ pub enum VibrationMode {
 impl BuddyTheme {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Gemini => "gemini",
             Self::Chatgpt => "chatgpt",
             Self::Claude => "claude",
             Self::Deepseek => "deepseek",

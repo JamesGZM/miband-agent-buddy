@@ -5,15 +5,15 @@ use crate::{
     state::Shared,
     vault,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -115,6 +115,7 @@ fn health(state: &RuntimeState) -> Value {
             "snapshotWakes",
             "ackTimeouts",
             "pingTimeouts",
+            "pageRecycles",
             "at",
         ],
     );
@@ -135,6 +136,7 @@ fn health(state: &RuntimeState) -> Value {
             "transport_closed",
             "link_timeout",
             "buddy_unresponsive",
+            "page_recycled",
         ],
     );
     let diagnostic_codes = &[
@@ -368,6 +370,8 @@ struct DiagnosticWatermark {
     launches: u64,
     ack_timeouts: u64,
     ping_timeouts: u64,
+    page_recycles: u64,
+    standby_link_alive_logged: bool,
     channel_closes: Option<u64>,
     channel_errors: Option<u64>,
     channel_send_failures: Option<u64>,
@@ -433,6 +437,7 @@ impl DiagnosticEventLog {
         let launches = diag["launches"].as_u64().unwrap_or(0);
         let ack_timeouts = diag["ackTimeouts"].as_u64().unwrap_or(0);
         let ping_timeouts = diag["pingTimeouts"].as_u64().unwrap_or(0);
+        let page_recycles = diag["pageRecycles"].as_u64().unwrap_or(0);
         let channel_closes = channel["closes"].as_u64();
         let channel_errors = channel["errors"].as_u64();
         let channel_send_failures = channel["sendFailures"].as_u64();
@@ -471,6 +476,9 @@ impl DiagnosticEventLog {
             }
             if ping_timeouts > self.last.ping_timeouts {
                 events.push("ping_timeout");
+            }
+            if page_recycles > self.last.page_recycles {
+                events.push("page_recycle");
             }
             if phase != self.last.phase && !phase.is_null() && events.is_empty() {
                 events.push("phase");
@@ -533,6 +541,28 @@ impl DiagnosticEventLog {
             self.last.channel_send_failures = Some(f);
         }
 
+        let active_sessions = view["activeSessions"].as_u64().unwrap_or(0);
+        let idle_standby_churn = self.last.initialized
+            && state.connection == Connection::Standby
+            && self.last.connection == Connection::Standby
+            && active_sessions == 0
+            && !events.is_empty()
+            && events.iter().all(|e| matches!(*e, "ack_timeout" | "phase"))
+            && matches!(phase.as_str(), Some("buddy_unresponsive" | "link_alive"))
+            && matches!(
+                self.last.phase.as_str(),
+                Some("buddy_unresponsive" | "link_alive")
+            )
+            && (self.last.standby_link_alive_logged || phase.as_str() != Some("link_alive"));
+
+        if state.connection != Connection::Standby
+            || !matches!(phase.as_str(), Some("buddy_unresponsive" | "link_alive"))
+        {
+            self.last.standby_link_alive_logged = false;
+        } else if phase.as_str() == Some("link_alive") && !idle_standby_churn {
+            self.last.standby_link_alive_logged = true;
+        }
+
         self.last.initialized = true;
         self.last.connection = state.connection;
         self.last.phase = phase.clone();
@@ -542,8 +572,9 @@ impl DiagnosticEventLog {
         self.last.launches = launches;
         self.last.ack_timeouts = ack_timeouts;
         self.last.ping_timeouts = ping_timeouts;
+        self.last.page_recycles = page_recycles;
 
-        if events.is_empty() {
+        if events.is_empty() || idle_standby_churn {
             return None;
         }
 
@@ -552,10 +583,11 @@ impl DiagnosticEventLog {
         record.insert("events".into(), json!(events));
         record.insert("connection".into(), json!(state.connection));
         if !phase.is_null() {
-            record.insert("phase".into(), phase);
+            record.insert("phase".into(), phase.clone());
         }
+        let healthy_phase = matches!(phase.as_str(), Some("connected" | "page_recycled"));
         let include_last_code = !last_code.is_null()
-            && (state.connection != Connection::Connected
+            && ((!healthy_phase && state.connection != Connection::Connected)
                 || events.iter().any(|e| {
                     matches!(
                         *e,
@@ -577,6 +609,9 @@ impl DiagnosticEventLog {
         record.insert("launches".into(), json!(launches));
         record.insert("ackTimeouts".into(), json!(ack_timeouts));
         record.insert("pingTimeouts".into(), json!(ping_timeouts));
+        if page_recycles > 0 {
+            record.insert("pageRecycles".into(), json!(page_recycles));
+        }
         if !diag["exitCode"].is_null() {
             record.insert("exitCode".into(), diag["exitCode"].clone());
         }
@@ -833,7 +868,7 @@ pub(crate) fn runtime_paths() -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[cfg(test)]
 mod tests {
-    use super::{health, DiagnosticEventLog};
+    use super::{DiagnosticEventLog, health};
     use crate::protocol::{BandAck, Connection, RuntimeState};
     use crate::vault;
     use serde_json::json;
@@ -1062,11 +1097,13 @@ mod tests {
         let post_reload = reloaded
             .record(&state, 500)
             .expect("restart detected after reload");
-        assert!(post_reload["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e == "band_page_restarted"));
+        assert!(
+            post_reload["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "band_page_restarted")
+        );
         assert_eq!(post_reload["prevPageCreatedAt"], 2000);
         assert_eq!(post_reload["pageCreatedAt"], 3000);
         let _ = vault::delete(&path);
@@ -1074,8 +1111,8 @@ mod tests {
     }
 
     #[test]
-    fn event_log_baselines_historical_channel_counters_records_channel_errors_and_suppresses_stale_last_code(
-    ) {
+    fn event_log_baselines_historical_channel_counters_records_channel_errors_and_suppresses_stale_last_code()
+     {
         let mut log = DiagnosticEventLog::new(10);
         // Initial disconnected frame initializes watermark before any ACK arrives.
         assert!(log.record(&RuntimeState::default(), 10).is_none());
@@ -1121,11 +1158,13 @@ mod tests {
         let err_event = log
             .record(&state, 30)
             .expect("channel error increment recorded");
-        assert!(err_event["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e == "channel_error"));
+        assert!(
+            err_event["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "channel_error")
+        );
         assert_eq!(err_event["channelErrors"], 2);
 
         // Healthy band_hide while connected must not repeat a stale historical lastCode.
@@ -1134,11 +1173,144 @@ mod tests {
             json!({"createdAt": 1000, "created": 1, "destroyed": 0, "visible": 0}),
         );
         let hide_event = log.record(&state, 40).expect("band_hide recorded");
-        assert!(hide_event["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e == "band_hide"));
+        assert!(
+            hide_event["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "band_hide")
+        );
         assert!(hide_event.get("lastCode").is_none());
+    }
+
+    #[test]
+    fn event_log_suppresses_repetitive_idle_standby_churn_and_records_page_recycles() {
+        let mut log = DiagnosticEventLog::new(20);
+        let mut state = RuntimeState {
+            connection: Connection::Connected,
+            ..Default::default()
+        };
+        state.fields.insert(
+            "agent".into(),
+            json!({"activeSessions": 0, "state": "idle"}),
+        );
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "pageRecycles": 0, "phase": "connected", "lastCode": "ack_timeout", "recoveryLayer": "none"
+            }),
+        );
+        assert!(log.record(&state, 10).is_some());
+
+        // Healthy waiting transition while phase is still connected must not echo stale lastCode.
+        state.connection = Connection::Waiting;
+        let wait_event = log.record(&state, 15).expect("waiting transition recorded");
+        assert!(wait_event.get("lastCode").is_none());
+
+        // Proactive page recycle records page_recycle without stale lastCode.
+        state.connection = Connection::Standby;
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 0, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "page_recycled", "lastCode": "ack_timeout", "recoveryLayer": "none"
+            }),
+        );
+        let recycle = log.record(&state, 20).expect("page_recycle recorded");
+        assert!(
+            recycle["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "page_recycle")
+        );
+        assert_eq!(recycle["pageRecycles"], 1);
+        assert!(recycle.get("lastCode").is_none());
+
+        // Initial ack_timeout + first link_alive in standby are recorded; repeated idle cycles are suppressed.
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 1, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "buddy_unresponsive", "lastCode": "ack_timeout", "recoveryLayer": "link"
+            }),
+        );
+        assert!(log.record(&state, 30).is_some());
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 1, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "link_alive", "lastCode": "ack_timeout", "recoveryLayer": "application"
+            }),
+        );
+        let first_alive = log.record(&state, 32).expect("first link_alive recorded");
+        assert_eq!(first_alive["phase"], "link_alive");
+
+        for i in 2..=6 {
+            state.fields.insert(
+                "diagnostics".into(),
+                json!({
+                    "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": i, "pingTimeouts": 0,
+                    "pageRecycles": 1, "phase": "buddy_unresponsive", "lastCode": "ack_timeout", "recoveryLayer": "link"
+                }),
+            );
+            assert!(log.record(&state, 35 + i * 10).is_none());
+            state.fields.insert(
+                "diagnostics".into(),
+                json!({
+                    "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": i, "pingTimeouts": 0,
+                    "pageRecycles": 1, "phase": "link_alive", "lastCode": "ack_timeout", "recoveryLayer": "application"
+                }),
+            );
+            assert!(log.record(&state, 37 + i * 10).is_none());
+        }
+
+        // A real link_failed in idle standby is never suppressed, and subsequent link_alive recovery is recorded once.
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 6, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "link_failed", "lastCode": "ping_failed", "recoveryLayer": "link"
+            }),
+        );
+        let failed = log.record(&state, 200).expect("link_failed recorded");
+        assert_eq!(failed["lastCode"], "ping_failed");
+        assert_eq!(failed["ackTimeouts"], 6);
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 7, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "buddy_unresponsive", "lastCode": "ack_timeout", "recoveryLayer": "link"
+            }),
+        );
+        assert!(log.record(&state, 205).is_some());
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 7, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "link_alive", "lastCode": "ack_timeout", "recoveryLayer": "application"
+            }),
+        );
+        let recovered_alive = log
+            .record(&state, 207)
+            .expect("first link_alive after link_failed recorded");
+        assert_eq!(recovered_alive["phase"], "link_alive");
+
+        // An ack_timeout while an AI session is active is never suppressed.
+        state.fields.insert(
+            "agent".into(),
+            json!({"activeSessions": 1, "state": "working"}),
+        );
+        state.fields.insert(
+            "diagnostics".into(),
+            json!({
+                "starts": 1, "closes": 0, "launches": 1, "ackTimeouts": 8, "pingTimeouts": 0,
+                "pageRecycles": 1, "phase": "buddy_unresponsive", "lastCode": "ack_timeout", "recoveryLayer": "link"
+            }),
+        );
+        let active_to = log.record(&state, 210).expect("active timeout recorded");
+        assert_eq!(active_to["activeSessions"], 1);
+        assert_eq!(active_to["ackTimeouts"], 8);
     }
 }

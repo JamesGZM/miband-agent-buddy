@@ -26,6 +26,7 @@ pub fn connect(s: &mut Session, index: usize) -> Result<(), String> {
     s.prefs.revision += 1;
     save(s)?;
     let theme = match s.prefs.themes.get(&d.addr).map(String::as_str) {
+        Some("gemini") => BuddyTheme::Gemini,
         Some("claude") => BuddyTheme::Claude,
         Some("deepseek") => BuddyTheme::Deepseek,
         _ => BuddyTheme::Chatgpt,
@@ -50,9 +51,11 @@ pub fn connect(s: &mut Session, index: usize) -> Result<(), String> {
 }
 /// Themes beyond the original pair are rejected by older Buddy builds, so they need an advertised capability.
 fn theme_supported(s: &Session, theme: BuddyTheme) -> Result<(), String> {
-    if !matches!(theme, BuddyTheme::Deepseek) {
-        return Ok(());
-    }
+    let unsupported = match theme {
+        BuddyTheme::Chatgpt | BuddyTheme::Claude => return Ok(()),
+        BuddyTheme::Gemini => "需要更新 Buddy 才能使用 Gemini 主題",
+        BuddyTheme::Deepseek => "需要更新 Buddy 才能使用 DeepSeek 主題",
+    };
     let advertised = s
         .runtime
         .ack
@@ -64,7 +67,7 @@ fn theme_supported(s: &Session, theme: BuddyTheme) -> Result<(), String> {
     if advertised {
         Ok(())
     } else {
-        Err("需要更新 Buddy 才能使用 DeepSeek 主題".into())
+        Err(unsupported.into())
     }
 }
 pub fn disconnect(s: &mut Session) -> Result<(), String> {
@@ -894,6 +897,31 @@ mod tests {
         ));
         assert_eq!(
             perform(&mut s, Action::Theme(BuddyTheme::Deepseek)).unwrap_err(),
+            "背景程序未啟動，請重新開啟 App"
+        );
+    }
+    #[test]
+    fn gemini_requires_an_advertised_band_capability() {
+        let mut s = session();
+        s.runtime.connection = Connection::Connected;
+        let ack = |fields: serde_json::Value| BandAck {
+            settings_revision: Some(2),
+            fields: serde_json::from_value(fields).unwrap(),
+            ..Default::default()
+        };
+        s.runtime.ack = Some(ack(
+            json!({"capabilities":{"themes":["chatgpt","claude","deepseek"]}}),
+        ));
+        assert_eq!(
+            perform(&mut s, Action::Theme(BuddyTheme::Gemini)).unwrap_err(),
+            "需要更新 Buddy 才能使用 Gemini 主題"
+        );
+        assert_eq!(s.prefs.revision, 2);
+        s.runtime.ack = Some(ack(
+            json!({"capabilities":{"themes":["gemini","chatgpt","claude","deepseek"]}}),
+        ));
+        assert_eq!(
+            perform(&mut s, Action::Theme(BuddyTheme::Gemini)).unwrap_err(),
             "背景程序未啟動，請重新開啟 App"
         );
     }

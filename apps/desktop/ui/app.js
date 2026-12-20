@@ -61,6 +61,7 @@ const svg = (paths, cls = "") =>
   `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 // Band themes in display order; capability-gated themes need a Buddy that advertises them.
 const THEMES = [
+  { id: "gemini", name: "Gemini" },
   { id: "chatgpt", name: "ChatGPT" },
   { id: "claude", name: "Claude" },
   { id: "deepseek", name: "DeepSeek" },
@@ -165,7 +166,7 @@ const appliedTheme = () =>
 const previewTheme = () => draftTheme || state.preferences.buddyTheme || appliedTheme() || "chatgpt";
 const capabilities = () => state.runtime.ack?.capabilities || null;
 const themeSupported = (id) =>
-  id !== "deepseek" || !!capabilities()?.themes?.includes(id);
+  id === "chatgpt" || id === "claude" || !!capabilities()?.themes?.includes(id);
 const holdSeconds = () => state.preferences.wakeHoldSeconds ?? 20;
 // Match runtime wakeHold(): advertise max when present, else legacy 30s while linked.
 const effectiveHold = () => {
@@ -584,7 +585,7 @@ function settingsPage() {
       row(`<a class="project-link" href="${PROJECT_URL}" target="_blank" rel="noopener noreferrer" data-action="open_project">MiBand Agent Buddy</a>`, "", versionButton) +
         updatePanel +
         row(t("授權"), "", '<span class="value">AGPL-3.0</span>'),
-      t("社群開源專案，與 Xiaomi、OpenAI、Anthropic、DeepSeek 無關。通訊基於 AstralSightStudios 的 AstroBox Core、Bluetooth 與 BtClassicSpp，帳號流程基於 AstroBox Account（github.com/AstralSightStudios）。固定版本與修改說明見 THIRD_PARTY_NOTICES.md。"),
+      t("社群開源專案，與 Xiaomi、Google、OpenAI、Anthropic、DeepSeek 無關。通訊基於 AstralSightStudios 的 AstroBox Core、Bluetooth 與 BtClassicSpp，帳號流程基於 AstroBox Account（github.com/AstralSightStudios）。固定版本與修改說明見 THIRD_PARTY_NOTICES.md。"),
     ) +
     `<details class="diagnostics"><summary>${t("連線診斷")}</summary><pre>${escape(JSON.stringify({ connection: r.connection, transport: r.diagnostics, version: r.ack?.appVersion, wake: r.wake, operation: r.operation, keepScreen: r.ack?.keepDiagnostics, pageLifecycle: r.ack?.pageLifecycle, drawing: r.ack?.drawing, settingsApplied: r.ack?.settingsApplied, brightness: r.ack?.brightness, bandBrightness: r.ack?.bandBrightness, capabilities: r.ack?.capabilities }, null, 2))}</pre></details>`
   );

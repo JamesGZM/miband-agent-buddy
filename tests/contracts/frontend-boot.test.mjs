@@ -237,16 +237,21 @@ test('actual frontend boots, refreshes native state and renders every existing p
   assert.match(html,/class="section-head"[\s\S]*data-action="theme"/);
   assert.ok(html.includes('class="theme-strip"'));
   assert.doesNotMatch(html,/theme-strip[\s\S]*class="footnote"/);
-  assert.deepEqual([...html.matchAll(/data-theme-choice="(\w+)"/g)].map(m=>m[1]),['chatgpt','claude','deepseek']);
+  assert.deepEqual([...html.matchAll(/data-theme-choice="(\w+)"/g)].map(m=>m[1]),['gemini','chatgpt','claude','deepseek']);
+  assert.match(html,/data-theme-choice="gemini"[\s\S]*僅預覽/);
   assert.match(html,/data-theme-choice="deepseek"[\s\S]*僅預覽/);
   assert.doesNotMatch(html, /更新 Buddy|安裝 Buddy|版本過舊/);
+  click({themeChoice:'gemini'});
+  assert.match(node('#content').innerHTML,/data-action="theme"\s+disabled/);
   click({themeChoice:'deepseek'});
   assert.match(node('#content').innerHTML,/data-action="theme"\s+disabled/);
-  state.runtime.ack.capabilities = {maxWakeHoldMs:1800000,themes:['chatgpt','claude','deepseek'],page:true};
+  state.runtime.ack.capabilities = {maxWakeHoldMs:1800000,themes:['gemini','chatgpt','claude','deepseek'],page:true};
   await refresh();
   html = node('#content').innerHTML;
   assert.ok(!html.includes('需要更新 Buddy'));
   assert.doesNotMatch(html,/data-action="theme"\s+disabled/);
+  click({themeChoice:'gemini'});
+  assert.doesNotMatch(node('#content').innerHTML,/data-action="theme"\s+disabled/);
 
   // Battery is shown on the band page card and in the sidebar summary only.
   state.runtime.battery = 76;

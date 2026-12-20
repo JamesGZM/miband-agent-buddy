@@ -81,7 +81,7 @@ function createPageController(deps) {
   var settingsController=null, buddyTheme='chatgpt', keepWanted=false, powerSaving=false,buddyFps=10;
   var keepController = null;
   var channel = null, channelLifecycle = null, timer = null, exitTimer = null, lastMessage = null;
-  var receivedAt = 0, visible = false, lastTapAt = -1000;
+  var receivedAt = 0, staleMs = 10000, lastHelloAt = -10000, stalePoked = false, helloPending = false, visible = false, hidden = false, lastTapAt = -1000;
   var activeMode = 'idle', modeAt = 0, exiting = false, metricsStamp = '';
   var rings = null, snapMetrics = true, lastRingPaint = 0;
   var ringMessage=null,ringTheme=null,ringMode=null,ringColors=null;
@@ -105,6 +105,15 @@ function createPageController(deps) {
   }
   function resetAckCache(){
     ackSession=null;lastKeepSig='';lastPageSig='';lastChannelSig='';lastBrightnessSig='';lastSettingsSig='';
+  }
+  function pokeHost(minAge){
+    if(!alive||!visible||exiting||!channel||typeof channel.send!=='function')return;
+    var now=clock();
+    if(receivedAt&&now>=receivedAt&&now-receivedAt<minAge)return;
+    if(now>=lastHelloAt&&now-lastHelloAt<3000)return;
+    lastHelloAt=now;helloPending=false;
+    if(receivedAt&&(now<receivedAt||now-receivedAt>=staleMs))stalePoked=true;
+    try{channel.send({data:{v:1,type:'hello',visible:1},success:function(){},fail:function(){}});}catch(error){}
   }
   function movingProbe(kind){
     return movingTargets[kind]?{id:movingTargets[kind].id,kind:kind,expected:function(){return movingTargets[kind].expected;}}:null;
@@ -203,13 +212,13 @@ function createPageController(deps) {
       if(typeof brightness.getValue==='function'&&typeof brightness.setValue==='function'&&typeof brightness.getMode==='function'&&typeof brightness.setMode==='function')screenBrightness=require('../common/brightness').createBrightness(brightness,function(value){settingsController.rememberBrightness(value);},schedule,cancel);
       settingsController=settingsModule.createSettings(storage,function(value){buddyTheme=value.buddyTheme;powerSaving=value.powerSaving===true;buddyFps=value.buddyFps;if(screenBrightness)screenBrightness.configure(value.bandBrightness,value.powerSaving,value.bandAutoBrightness);var changed=keepWanted!==value.keepScreen;keepWanted=value.keepScreen;if(visible&&changed){if(keepWanted)keepController.show();else keepController.hide();}if(notifier){notifier.setMode(value.completionVibrationMode);notifier.enable(value.completionVibration);if(lastMessage)notifier.apply(lastMessage,settingsController.snapshot(lastMessage).settingsApplied);}self.tick();},schedule,cancel);
       settingsController.load();
-      lastMessage=null; receivedAt=0; activeMode='idle'; modeAt=clock(); exiting=false; metricsStamp='';
+      lastMessage=null; receivedAt=0; staleMs=10000; lastHelloAt=-10000; stalePoked=false; helloPending=false; hidden=false; activeMode='idle'; modeAt=clock(); exiting=false; metricsStamp='';
       ringMessage=null; ringTheme=null; ringMode=null; ringColors=null; resetAckCache();
       this.pageIndex=0;lastTapAt=-1000;
       rings={cpu:ui.createRingTransition(),memory:ui.createRingTransition(),disk:ui.createRingTransition()};snapMetrics=true;
       try {
         channel=interconnect.instance();
-        channelLifecycle=channelModule.createChannelLifecycle(channel,clock,schedule,cancel);
+        channelLifecycle=channelModule.createChannelLifecycle(channel,clock,schedule,cancel,function(){pokeHost(helloPending?0:staleMs);});
         channel.onmessage=function(event) {
           if(!alive || exiting)return;
           var msg;
@@ -220,7 +229,7 @@ function createPageController(deps) {
           if(pageChanged){self.pageIndex=msg.page;snapMetrics=true;metricsStamp='';}
           if(visible&&msg.wakeId)keepController.hold(msg.wakeId,msg.wakeHoldMs);
           if(visible&&msg.activityHoldMs!=null)keepController.activity(msg.activityHoldMs,msg.idleHoldMs);
-          lastMessage=msg; receivedAt=clock(); internal.received+=1;
+          lastMessage=msg; receivedAt=clock(); staleMs=msg.staleMs!=null?msg.staleMs:10000; lastHelloAt=-10000; stalePoked=false; helloPending=false; internal.received+=1;
           if((msg.mode||'idle')!==activeMode){activeMode=msg.mode||'idle';modeAt=receivedAt;}
           resolveRingColors();
           // The existing pet animation tick paints the latest host plan. ACKs,
@@ -239,7 +248,7 @@ function createPageController(deps) {
           ack.page=self.pageIndex;ack.character=buddyTheme==='claude'?'claude':'codex';ack.mode=activeMode;
           if(fullAck){
             ack.appVersion=deps.appVersion||'0.5.5';
-            ack.capabilities={maxWakeHoldMs:1800000,maxActivityHoldMs:protocol.MAX_ACTIVITY_HOLD_MS,themes:['chatgpt','claude','deepseek'],page:true,activityHold:true,activityRing:true,powerSaving:true,buddyFps:true,compactAck:true,channelLifecycle:true};
+            ack.capabilities={maxWakeHoldMs:1800000,maxActivityHoldMs:protocol.MAX_ACTIVITY_HOLD_MS,maxStaleMs:protocol.MAX_STALE_MS,idleSync:true,themes:['gemini','chatgpt','claude','deepseek'],page:true,activityHold:true,activityRing:true,powerSaving:true,buddyFps:true,compactAck:true,channelLifecycle:true};
             ack.memory=!!msg.memory;ack.disk=!!msg.disk;ack.gestures=internal.gestureCount;ack.exitReady=true;
           }
           var keepSnap=keepController.snapshot(),keepSig=keepSignature(keepSnap);
@@ -273,15 +282,21 @@ function createPageController(deps) {
     },
     onShow() {
       if(!alive||exiting)return;
+      var wasHidden=hidden;hidden=false;
       if(lifecycle)lifecycle.show(pageId);
       if(boundsProbe)boundsProbe.show(true);
       visible=true;if(screenBrightness)screenBrightness.show(true);lastResourceKey=null;snapMetrics=true;metricsStamp='';if(keepController&&keepWanted)keepController.show();this.tick();
       if(notifier)notifier.show(true);
+      if(channelLifecycle){
+        var ch=channelLifecycle.snapshot();
+        if(ch.state==='open'&&((wasHidden&&receivedAt>0)||ch.opens>0))pokeHost(wasHidden?0:Math.min(staleMs,6000));
+        else if(wasHidden&&receivedAt>0)helloPending=true;
+      }
     },
     onRefresh(){if(!alive||exiting)return;if(lifecycle)lifecycle.refresh(pageId);this.tick();},
-    onHide(){if(lifecycle)lifecycle.hide(pageId);this.releaseKeep();},
-    onBackPress(){this.releaseKeep();return false;},
-    onDestroy(){if(!alive)return;alive=false;lastGlyph=null;lastBorderBase=null;ringMessage=null;ringTheme=null;ringMode=null;ringColors=null;resetAckCache();baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();shutdownControllers();if(channel)channel.onmessage=null;channel=null;},
+    onHide(){if(lifecycle)lifecycle.hide(pageId);hidden=true;helloPending=false;this.releaseKeep();},
+    onBackPress(){hidden=true;helloPending=false;this.releaseKeep();return false;},
+    onDestroy(){if(!alive)return;alive=false;hidden=false;lastGlyph=null;lastBorderBase=null;ringMessage=null;ringTheme=null;ringMode=null;ringColors=null;staleMs=10000;lastHelloAt=-10000;stalePoked=false;helloPending=false;resetAckCache();baseStyles={};baseSources={};baseTargets={};movingTargets={};boundsKey='';if(lifecycle)lifecycle.destroy(pageId);this.releaseKeep();shutdownControllers();if(channel)channel.onmessage=null;channel=null;},
     exitApp(){
       if(exiting)return;
       exiting=true;this.releaseKeep();shutdownControllers();
@@ -298,8 +313,13 @@ function createPageController(deps) {
       internal.gestureCount+=1;
       if(action==='exit'){this.exitApp();return;}
       var nextPage=action==='monitor'?1:0;
-      if(nextPage!==this.pageIndex){snapMetrics=true;metricsStamp='';}
+      var switching=nextPage!==this.pageIndex;
+      if(switching){snapMetrics=true;metricsStamp='';}
       this.pageIndex=nextPage;this.tick();
+      if(switching&&nextPage===1&&receivedAt>0&&staleMs>10000&&channelLifecycle){
+        if(channelLifecycle.snapshot().state==='open')pokeHost(0);
+        else helloPending=true;
+      }
     },
     releaseKeep(){
       visible=false;
@@ -313,12 +333,16 @@ function createPageController(deps) {
     tick(){
       if(timer)cancel(timer);timer=null;
       if(!visible||exiting)return;
-      var now=clock(),stale=!receivedAt||now-receivedAt>=10000||now<receivedAt;
+      var now=clock(),stale=!receivedAt||now-receivedAt>=staleMs||now<receivedAt;
+      if(stale&&receivedAt>0&&staleMs>10000&&!stalePoked&&channelLifecycle&&channelLifecycle.snapshot().state==='open'){
+        stalePoked=true;
+        pokeHost(staleMs);
+      }
       if(this.pageIndex===0)resolveRingColors();
       var cadence=this.pageIndex===0?1000/petEffectiveFps():ui.bandFrameDelay(powerSaving,buddyFps),delay=cadence, name;
       var paint=true,values={};
       if(this.pageIndex===0&&!animatePet){
-        delay=stale?0:Math.max(1,10000-(now-receivedAt));
+        delay=stale?0:Math.max(1,staleMs-(now-receivedAt));
         var completeRemaining=activeMode==='complete'?4000-Math.max(0,now-modeAt):0;
         if(completeRemaining>0)delay=delay?Math.min(delay,completeRemaining):completeRemaining;
       }
@@ -346,7 +370,7 @@ function createPageController(deps) {
         }
         if(paint)lastRingPaint=now;
         // Static resource pages only wake for incoming data or the stale deadline.
-        delay=moving?Math.max(1,cadence-(now-lastRingPaint)):(!stale?Math.max(1,10000-(now-receivedAt)):0);
+        delay=moving?Math.max(1,cadence-(now-lastRingPaint)):(!stale?Math.max(1,staleMs-(now-receivedAt)):0);
       }
       var resourceKey=this.pageIndex===1?values.disk+':'+values.memory+':'+values.cpu:null;
       if((paint||stale)&&(this.pageIndex!==1||resourceKey!==lastResourceKey)){

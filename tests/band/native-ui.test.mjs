@@ -15,7 +15,7 @@ test('code poses retain all breathing, center motion and loading steps at origin
  assert.equal(ui.gesture(40,4),'exit');assert.equal(ui.gesture(2,-30),'monitor');assert.equal(ui.gesture(2,30),'pet');assert.equal(ui.gesture(5,8),null);
 });
 test('every theme and state produces finite bounded geometry without image paths',()=>{
- for(const theme of ['chatgpt','claude','deepseek'])for(const mode of ['idle','thinking','working','attention','complete','sleep','offline','error'])for(let t=0;t<9;t+=.13){
+ for(const theme of ['gemini','chatgpt','claude','deepseek'])for(const mode of ['idle','thinking','working','attention','complete','sleep','offline','error'])for(let t=0;t<9;t+=.13){
   const frame=geometry.frame({theme,mode,seconds:t});
   assert.ok(frame.rects.length&&frame.arcs.length);assert.doesNotMatch(JSON.stringify(frame),/\.png|CODE|probe/);
   for(const shape of [...frame.rects,...frame.arcs])for(const value of Object.values(shape))if(typeof value==='number')assert.ok(Number.isFinite(value));
@@ -37,7 +37,7 @@ test('ring transition retargets continuously, never overshoots and finishes in b
 });
 
 test('native full capsules use one border and immutable glyphs instead of arc/rect batches',()=>{
- for(const theme of ['chatgpt','claude','deepseek']){
+ for(const theme of ['gemini','chatgpt','claude','deepseek']){
   const a=geometry.frame({native:true,theme,mode:'idle',seconds:0}),b=geometry.frame({native:true,theme,mode:'idle',seconds:1});
   assert.equal(a.capsules.length,2);assert.equal(a.arcs.length,0);assert.equal(a.rects.length,0);assert.equal(a.glyphs,b.glyphs);
   assert.equal(a.capsules[0].height,184);assert.equal(a.capsules[0].radius,92);assert.equal(a.capsules[0].stroke,8);
@@ -80,7 +80,7 @@ test('native resource paths keep fixed identities and arc geometry across all pe
  }
 });
 test('portrait projection preserves ring geometry without a transformed drawing parent',()=>{
- for(const page of [0,1])for(const theme of ['chatgpt','claude','deepseek']){
+ for(const page of [0,1])for(const theme of ['gemini','chatgpt','claude','deepseek']){
   const source=geometry.frame({native:true,page,theme,mode:'working',seconds:1.1,values:{disk:73,memory:86,cpu:25}});
   const expected=JSON.parse(JSON.stringify(source));const actual=geometry.portrait(source);
   for(const list of ['rects','capsules'])for(let i=0;i<actual[list].length;i++){

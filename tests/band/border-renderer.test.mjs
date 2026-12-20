@@ -22,7 +22,7 @@ test('whole-border task windows cover every border pixel once for one through si
 });
 test('loading and breathing retain fixed geometry topology across modes, phases and task counts',()=>{
  const draw=geometry.createBorderRenderer();
- for(const count of [1,2,6])for(const theme of ['chatgpt','claude','deepseek']){
+ for(const count of [1,2,6])for(const theme of ['gemini','chatgpt','claude','deepseek']){
   let base,ids;
   for(const mode of ['idle','thinking','working','attention','complete','offline'])for(let tick=0;tick<96;tick++){
    const scene=draw.native({native:true,mode,theme,seconds:tick/12,colors:colors.slice(0,count)}),border=scene.border;

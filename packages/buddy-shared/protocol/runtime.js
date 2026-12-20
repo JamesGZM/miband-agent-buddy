@@ -10,7 +10,7 @@ function optionalInteger(value, min, max) {
 }
 function validSettings(value) {
   return object(value) &&
-    (value.buddyTheme === undefined || ['chatgpt', 'claude', 'deepseek'].indexOf(value.buddyTheme) >= 0) &&
+    (value.buddyTheme === undefined || ['gemini', 'chatgpt', 'claude', 'deepseek'].indexOf(value.buddyTheme) >= 0) &&
     (value.wakeHoldMs === undefined || integer(value.wakeHoldMs, 5000, 1800000)) &&
     (value.keepScreen === undefined || typeof value.keepScreen === 'boolean') &&
     (value.activityKeepAwake === undefined || typeof value.activityKeepAwake === 'boolean') &&

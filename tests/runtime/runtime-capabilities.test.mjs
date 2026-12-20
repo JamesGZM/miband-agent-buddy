@@ -79,20 +79,22 @@ test('device status follows the first Buddy reply, explicit refresh and five-min
   assert.equal(h.state.connection, 'connected');
 });
 
-test('DeepSeek is refused before reaching a Buddy that does not advertise it', async t => {
-  const old = runtimeHarness({onWrite: band(null)}); t.after(() => old.runtime.stop());
-  await old.connect();
-  await old.clock.advance(5000);
-  await old.runtime.dispatch({op: 'configure', settings: {buddyTheme: 'deepseek', revision: 3}, request: 'op-1'});
-  assert.deepEqual([old.state.operation.status, old.state.operation.code], ['failed', 'unsupported']);
-  assert.equal(old.state.settings.buddyTheme, 'chatgpt');
-  await old.clock.advance(5000);
-  assert.equal(old.calls.some(c => c.op === 'snapshot' && c.payload.buddyTheme === 'deepseek'), false);
+test('Gemini and DeepSeek are refused before reaching a Buddy that does not advertise them', async t => {
+  for (const theme of ['gemini', 'deepseek']) {
+    const old = runtimeHarness({onWrite: band(null)}); t.after(() => old.runtime.stop());
+    await old.connect();
+    await old.clock.advance(5000);
+    await old.runtime.dispatch({op: 'configure', settings: {buddyTheme: theme, revision: 3}, request: 'op-1'});
+    assert.deepEqual([old.state.operation.status, old.state.operation.code], ['failed', 'unsupported']);
+    assert.equal(old.state.settings.buddyTheme, 'chatgpt');
+    await old.clock.advance(5000);
+    assert.equal(old.calls.some(c => c.op === 'snapshot' && c.payload.buddyTheme === theme), false);
 
-  const current = runtimeHarness({onWrite: band({themes: ['chatgpt', 'claude', 'deepseek']})}); t.after(() => current.runtime.stop());
-  await current.connect();
-  await current.clock.advance(5000);
-  await current.runtime.dispatch({op: 'configure', settings: {buddyTheme: 'deepseek', revision: 3}, request: 'op-1'});
-  await current.clock.advance(5000);
-  assert.equal(current.state.operation.status, 'done');
+    const current = runtimeHarness({onWrite: band({themes: ['gemini', 'chatgpt', 'claude', 'deepseek']})}); t.after(() => current.runtime.stop());
+    await current.connect();
+    await current.clock.advance(5000);
+    await current.runtime.dispatch({op: 'configure', settings: {buddyTheme: theme, revision: 3}, request: 'op-1'});
+    await current.clock.advance(5000);
+    assert.equal(current.state.operation.status, 'done');
+  }
 });

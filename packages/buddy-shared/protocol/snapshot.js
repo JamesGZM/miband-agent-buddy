@@ -1,7 +1,8 @@
 // Small ES5-compatible protocol shared with the host-side tests.
 var MAX_WAKE_HOLD_MS = 1800000;
 var MAX_ACTIVITY_HOLD_MS = 120000;
-var THEMES = ['chatgpt', 'claude', 'deepseek'];
+var MAX_STALE_MS = 60000;
+var THEMES = ['gemini', 'chatgpt', 'claude', 'deepseek'];
 function validMetric(m) {
   return m == null || (typeof m === 'object' && typeof m.usedBytes === 'number' && isFinite(m.usedBytes) && m.usedBytes >= 0 && typeof m.totalBytes === 'number' && isFinite(m.totalBytes) && m.totalBytes > 0 && m.usedBytes <= m.totalBytes && typeof m.percent === 'number' && isFinite(m.percent) && m.percent >= 0 && m.percent <= 100 && Math.abs(m.percent-m.usedBytes/m.totalBytes*100)<0.1);
 }
@@ -51,6 +52,7 @@ function decodeMessage(raw) {
       (msg.buddyFps !== undefined && (typeof msg.buddyFps!=='number'||!isFinite(msg.buddyFps)||msg.buddyFps%1!==0||msg.buddyFps<10||msg.buddyFps>30)) ||
       (msg.powerSaving !== undefined && typeof msg.powerSaving !== 'boolean') ||
       (msg.compactAck !== undefined && typeof msg.compactAck !== 'boolean') ||
+      (msg.staleMs !== undefined && (typeof msg.staleMs !== 'number' || !isFinite(msg.staleMs) || msg.staleMs % 1 !== 0 || msg.staleMs < 10000 || msg.staleMs > MAX_STALE_MS)) ||
       (msg.command != null && msg.command !== 'exit') ||
       (msg.page != null && msg.page !== 0 && msg.page !== 1) ||
       (msg.mode !== undefined && msg.mode !== null && ['idle','thinking','working','attention','complete','sleep','offline','error'].indexOf(msg.mode) < 0)) {
@@ -82,3 +84,4 @@ function matchesAck(ack, snapshot) {
 
 module.exports.matchesAck = matchesAck;
 module.exports.MAX_ACTIVITY_HOLD_MS = MAX_ACTIVITY_HOLD_MS;
+module.exports.MAX_STALE_MS = MAX_STALE_MS;

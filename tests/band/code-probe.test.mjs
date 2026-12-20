@@ -10,7 +10,7 @@ const {createLifecycle}=require('../../apps/band/src/common/page-lifecycle.js');
 const {createPageController}=require('../../apps/band/src/controllers/page-controller.js');
 
 test('native geometry is bounded, reuses glyphs and never requires bitmap assets',()=>{
-  for(const theme of ['chatgpt','claude','deepseek']) {
+  for(const theme of ['gemini','chatgpt','claude','deepseek']) {
     const cells=drawing.glyph(theme);assert.ok(cells.length>5&&cells.length<50);
     assert.equal(drawing.glyph(theme),cells);
     for(const cell of cells) {
