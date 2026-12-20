@@ -19,6 +19,20 @@
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
+[data-theme="gemini"] {
+  /* Gemini light: misty iris lavender */
+  --bg: #f1eef8;
+  --sidebar: #e7e2f4;
+  --surface: #faf8fe;
+  --text: #1f1a2e;
+  --muted: #655c7c;
+  --line: rgba(70, 50, 125, 0.12);
+  --hover: rgba(70, 50, 125, 0.06);
+  --control: #faf8fe;
+  --control-line: rgba(70, 50, 125, 0.16);
+  --accent: #6d4aff;
+  --on-accent: #ffffff;
+}
 [data-theme="chatgpt"] {
   /* ChatGPT light: cool neutral + green */
   --bg: #f4f4f4;
@@ -46,6 +60,22 @@
   --control-line: rgba(40, 60, 110, 0.16);
   --accent: #4d6bfe;
   --on-accent: #ffffff;
+}
+[data-theme="gemini"][data-dark="true"] {
+  color-scheme: dark;
+  --bg: #151321;
+  --sidebar: #1d1a2c;
+  --surface: #262238;
+  --text: #eeeafd;
+  --muted: #9e96ba;
+  --line: rgba(205, 190, 255, 0.11);
+  --hover: rgba(205, 190, 255, 0.06);
+  --control: #302b46;
+  --control-line: rgba(205, 190, 255, 0.14);
+  --accent: #a78bfa;
+  --on-accent: #151321;
+  --success: #30d158;
+  --danger: #ff453a;
 }
 [data-theme="claude"][data-dark="true"] {
   color-scheme: dark;

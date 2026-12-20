@@ -486,6 +486,7 @@ function settingsPage() {
         "",
         `<select id="app-theme">${options(
           [
+            ["gemini", "Gemini"],
             ["claude", "Claude"],
             ["chatgpt", "ChatGPT"],
             ["deepseek", "DeepSeek"],
@@ -602,7 +603,7 @@ function applyChrome() {
   document.documentElement.lang = setLanguage(
     resolveLanguage(p.language, globalThis.navigator?.languages),
   );
-  document.documentElement.dataset.theme = ["claude", "chatgpt", "deepseek"].includes(p.appTheme)
+  document.documentElement.dataset.theme = ["gemini", "claude", "chatgpt", "deepseek"].includes(p.appTheme)
     ? p.appTheme
     : "claude";
   document.documentElement.dataset.dark = String(

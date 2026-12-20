@@ -541,6 +541,9 @@ test('actual frontend boots, refreshes native state and renders every existing p
 
   // Mac theme switches the full palette, not just an accent chip.
   assert.equal(globalThis.document.documentElement.dataset.theme,'claude');
+  state.preferences.appTheme='gemini';
+  await refresh();
+  assert.equal(globalThis.document.documentElement.dataset.theme,'gemini');
   state.preferences.appTheme='chatgpt';
   await refresh();
   assert.equal(globalThis.document.documentElement.dataset.theme,'chatgpt');
@@ -552,13 +555,17 @@ test('actual frontend boots, refreshes native state and renders every existing p
 
   // Failed background appearance saves restore both the model and CSS palette.
   click({page:'settings'});
-  node('#app-theme').value = 'deepseek';
+  assert.deepEqual(
+    [...node('#content').innerHTML.match(/<select id="app-theme">([\s\S]*?)<\/select>/)[1].matchAll(/value="(\w+)"/g)].map(m => m[1]),
+    ['gemini', 'claude', 'chatgpt', 'deepseek'],
+  );
+  node('#app-theme').value = 'gemini';
   node('#appearance').value = 'system';
   node('#language').value = 'zh-Hant';
   node('#background').checked = true;
   failAction = true;
   handlers.get('change')({target:{id:'app-theme'}});
-  assert.equal(globalThis.document.documentElement.dataset.theme, 'deepseek');
+  assert.equal(globalThis.document.documentElement.dataset.theme, 'gemini');
   await settle();
   assert.equal(globalThis.document.documentElement.dataset.theme, 'claude');
   assert.match(node('#content').innerHTML, /value="claude" selected/);

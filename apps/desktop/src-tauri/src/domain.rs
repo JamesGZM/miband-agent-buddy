@@ -121,6 +121,7 @@ impl BuddyTheme {
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AppTheme {
+    Gemini,
     Claude,
     Chatgpt,
     Deepseek,
@@ -128,6 +129,7 @@ pub enum AppTheme {
 impl AppTheme {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Gemini => "gemini",
             Self::Claude => "claude",
             Self::Chatgpt => "chatgpt",
             Self::Deepseek => "deepseek",
