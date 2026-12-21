@@ -236,8 +236,10 @@ export const DEFAULT_TIMINGS = Object.freeze({
   sample: 2000, ack: 8000, probe: 30000, probeMax: 300000, connect: 55000,
   wake: 15000, launch: 1000, failedSend: 10000, install: 310000,
   cooldown: 10000, ttl: 60000, operation: 25000, device: 300000, battery: 5000, batterySteady: 30000,
-  hiddenIdle: 8000, activeSteady: 10000, steadyStale: 30000,
-  recycleReceived: 500, recycleExit: 3000, recycleSettle: 1000,
+  hiddenIdle: 8000, activeSteady: 24000, steadyStale: 60000,
+  recycleReceived: 200, recycleFrames: 20000, recycleIdleDelay: 15000,
+  recycleActiveReceived: 450, recycleActiveFrames: 40000,
+  recycleExit: 3000, recycleSettle: 3000, recycleCooldown: 300000,
   buddy: 30000, probeRetry: 5000, charging: 2000,
 });
 function petDeliveryKey(p) {
@@ -275,6 +277,7 @@ const LEGACY_ACTIVITY_HOLD_MS = 15000;
 const ACTIVITY_HOLD_MS = snapshotProtocol.MAX_ACTIVITY_HOLD_MS;
 const RESPONSE_RECOVERY = 'activity_unresponsive';
 const PREPARE_RECOVERY = 'activity_prepare_retry';
+const PAGE_RECYCLE_WAKE = 'page_recycle';
 const LINK_READY = ["connected", "waiting", "standby"];
 const OPERATION_ACTIVE = ["waking", "applying"];
 
@@ -303,7 +306,8 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   const batteryAlert=createBatteryAlert();
   let batteryAt=0,batteryPolled=false,batteryDevice=null,chargingKnown=null,chargingTimer=null,probeFailures=0,buddyDisplayed=false,unresponsive=false;
   let lastSnapshotAt=0,lastAckedPetKey=null,pendingPetKey=null,syncRequested=false,standbyIdleProbes=0;
-  let recycleExit=null,recycleTimer=null,recycleSettleTimer=null,recycledIdle=false;
+  let recycleExit=null,recycleTimer=null,recycleSettleTimer=null,recycledIdle=false,recycleRelaunch=false;
+  let hiddenIdleSince=null,lastForegroundRecycleAt=null,lastRecycledPageAt=null;
   let responseRecoveryTimer=null,responseRecoveryAttempted=false;
   let prepareRecovery=null,deviceAfterWake=false;
   let reconnectWakeTimer=null,bridgeReconnect=false;
@@ -314,7 +318,6 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         if(wakeFlight && !wakeFlight.user)wakeFlight.mode=agent.status().state;
         completions.observe(event,previous,settings.completionVibration);
         if(agent.status().activeSessions>0){
-          recycledIdle=false;
           standbyIdleProbes=0;
         }
         if(agent.status().activeSessions===0){
@@ -469,9 +472,10 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   }
   function activeSteadyInterval(hasActivityHold) {
     const stale = negotiatedStaleMs();
-    if (!stale || stale < timings.activeSteady + timings.ack) return timings.sample;
-    if (!hasActivityHold) return timings.activeSteady;
-    return Math.min(timings.activeSteady, Math.max(timings.sample, Math.floor(activityHold() / 2)));
+    if (!stale || stale < timings.sample * 2 + timings.ack) return timings.sample;
+    const cap = Math.min(timings.activeSteady, Math.max(timings.sample, stale - timings.ack * 2));
+    if (!hasActivityHold) return cap;
+    return Math.min(cap, Math.max(timings.sample, Math.floor(activityHold() / 2)));
   }
   function idleStandbyDelay() {
     if (standbyIdleProbes <= 1) return timings.probe;
@@ -528,6 +532,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     }
     if(wake?.reason===RESPONSE_RECOVERY && !responseRecoveryEligible())return;
     if (["activity_reconnect","charging_recovery"].includes(wake?.reason) && (paused || !settings.activityKeepAwake || agent.status().activeSessions === 0)) return;
+    if (wake?.reason === PAGE_RECYCLE_WAKE && (paused || agent.status().activeSessions === 0 || state.installed === false)) return;
     if(wake?.reason==='charging_recovery'&&chargingKnown!==true)return;
     if (wake) launchWake(wake, !!wake.session && displayedBuddyIsFresh());
   }
@@ -616,16 +621,26 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     cancel(recycleTimer);recycleTimer=null;
     cancel(recycleSettleTimer);recycleSettleTimer=null;
     recycleExit=null;
+    recycleRelaunch=false;
   }
-  function finishRecycleExit(owner, settle) {
+  function finishRecycleExit(owner, settle, allowRelaunch = true) {
     if (owner !== transport || !recycleExit) return;
+    const shouldRelaunch = allowRelaunch && recycleRelaunch;
     cancel(recycleTimer); recycleTimer = null;
     recycleExit = null;
+    recycleRelaunch = false;
+    hiddenIdleSince = null;
     diagnostics.pageRecycles = Math.min(1000000, diagnostics.pageRecycles + 1);
     diagnose('page_recycled');
     diagnostics.recoveryLayer = 'none';
     clearPending();
-    state = { ...state, connection: 'standby', error: null, operationError: null };
+    const recycledAck = state.ack ? {
+      ...state.ack,
+      keepScreen: 'off',
+      ...(state.ack.wakeDisplay ? { wakeDisplay: { ...state.ack.wakeDisplay, remainingMs: 0, active: false } } : {}),
+      ...(state.ack.pageLifecycle ? { pageLifecycle: { ...state.ack.pageLifecycle, visible: 0 } } : {}),
+    } : null;
+    state = { ...state, connection: 'standby', ack: recycledAck, error: null, operationError: null };
     lastAckedPetKey = null;
     lastSnapshotAt = 0;
     buddyDisplayed = false;
@@ -633,16 +648,23 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     probeFailures = 0;
     standbyIdleProbes = 0;
     syncRequested = false;
-    recycledIdle = agent.status().activeSessions === 0 && !operationActive();
+    recycledIdle = true;
     publish();
+    const resumeAfterRecycle = () => {
+      if (owner !== transport || closing || !desired) return;
+      if (shouldRelaunch && !paused && !operationActive() && state.installed !== false &&
+          LINK_READY.includes(state.connection) && agent.status().activeSessions > 0) {
+        wakePolicy.requestConnection(PAGE_RECYCLE_WAKE);
+      }
+      launchPendingWake();
+    };
     if (settle) {
       recycleSettleTimer = schedule(() => {
         recycleSettleTimer = null;
-        if (owner !== transport || closing || !desired) return;
-        launchPendingWake();
+        resumeAfterRecycle();
       }, timings.recycleSettle);
     } else {
-      launchPendingWake();
+      resumeAfterRecycle();
     }
   }
   function startInstallTransfer(){
@@ -659,6 +681,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     deviceAfterWake=false;
     bridgeReconnect=false;
     batteryPolled=false;lastSnapshotAt=0;lastAckedPetKey=null;syncRequested=false;standbyIdleProbes=0;recycledIdle=false;
+    hiddenIdleSince=null;lastForegroundRecycleAt=null;lastRecycledPageAt=null;
     cancelResponseRecovery();
     completions.clear();clearChargingRecovery();buddyDisplayed=false;
     diagnose('stopped');
@@ -728,6 +751,9 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     syncRequested = false;
     standbyIdleProbes = 0;
     recycledIdle = false;
+    hiddenIdleSince = null;
+    lastForegroundRecycleAt = null;
+    lastRecycledPageAt = null;
     retryAt = 0;
     state.connection = "connecting";
     state.ack = null;
@@ -1024,7 +1050,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         publish();
       } else if (event.event === "result" && !event.ok && event.id === recycleExit?.seq) {
         if (event.code === "app_missing") missingBuddy();
-        finishRecycleExit(child, false);
+        finishRecycleExit(child, false, event.code !== "app_missing");
         return;
       } else if (event.event === "result" && !event.ok && event.id === pending?.seq) {
         clearPending();
@@ -1086,6 +1112,9 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       syncRequested = false;
       standbyIdleProbes = 0;
       recycledIdle = false;
+      hiddenIdleSince = null;
+      lastForegroundRecycleAt = null;
+      lastRecycledPageAt = null;
       state.progress = null;
       state.connection = !desired && state.error ? "error" : "disconnected";
       publish();
@@ -1191,6 +1220,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         clearInstallExit();
         clearRecycleExit();
         recycledIdle = false;
+        hiddenIdleSince = null;
         settleOperation("cancelled", "install");
         wakePolicy.clear(); clearWake();
         clearProbe();
@@ -1293,19 +1323,43 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       state.ack?.settingsRevision === settings.revision &&
       lastAckedPetKey !== null && candidatePetKey === lastAckedPetKey &&
       activity.activeSessions === 0 && activity.state === "idle" && !hasPendingCompletion;
+    if (hiddenIdle) {
+      if (hiddenIdleSince === null) hiddenIdleSince = now();
+    } else {
+      hiddenIdleSince = null;
+    }
+    const receivedCount = Number.isInteger(state.ack?.received) ? state.ack.received : 0;
+    const frameCount = Number.isInteger(state.ack?.drawing?.frames) ? state.ack.drawing.frames : 0;
+    const hiddenRecycleReady = hiddenIdle &&
+      hiddenIdleSince !== null && now() >= hiddenIdleSince && now() - hiddenIdleSince >= timings.recycleIdleDelay &&
+      (receivedCount >= timings.recycleReceived || frameCount >= timings.recycleFrames);
+    const pageCreatedAt = state.ack?.pageLifecycle?.createdAt ?? null;
+    const foregroundCoolingDown = lastForegroundRecycleAt !== null &&
+      now() >= lastForegroundRecycleAt && now() - lastForegroundRecycleAt < timings.recycleCooldown &&
+      (pageCreatedAt === null || pageCreatedAt === lastRecycledPageAt);
+    const foregroundRecycleReady = !hiddenRecycleReady && !foregroundCoolingDown &&
+      state.connection === "connected" && !unresponsive && !wakeFlight && !operationActive() &&
+      !syncRequested && !hasPendingCompletion && activity.activeSessions > 0 &&
+      lastAckedPetKey !== null && candidatePetKey === lastAckedPetKey &&
+      state.ack?.pageLifecycle?.visible === 1 && state.ack?.page === 0 &&
+      state.ack?.settingsApplied === true && state.ack?.settingsRevision === settings.revision &&
+      (receivedCount >= timings.recycleActiveReceived || frameCount >= timings.recycleActiveFrames);
     if (
-      hiddenIdle && transport && !paused && !pending && !recycleExit && !recycleSettleTimer &&
-      state.ack?.exitReady === true && Number.isInteger(state.ack?.received) &&
-      state.ack.received >= timings.recycleReceived
+      (hiddenRecycleReady || foregroundRecycleReady) && transport && !paused && !pending &&
+      !recycleExit && !recycleSettleTimer && state.ack?.exitReady === true
     ) {
       const owner = transport;
+      recycleRelaunch = foregroundRecycleReady;
+      if (foregroundRecycleReady) {
+        lastForegroundRecycleAt = now();
+        lastRecycledPageAt = pageCreatedAt;
+      }
       recycleExit = { v: 1, type: 'snapshot', session, seq: ++seq, text: '', value: 0, cpu: -1, command: 'exit' };
       recycleTimer = schedule(() => finishRecycleExit(owner, false), timings.recycleExit);
       write({ op: 'snapshot', id: recycleExit.seq, payload: { ...recycleExit } });
     }
     const quietRecycledStandby = recycledIdle && state.connection === "standby" &&
-      !wakeFlight && !operationActive() && !syncRequested &&
-      activity.activeSessions === 0 && activity.state === "idle" && !hasPendingCompletion;
+      !wakeFlight && !operationActive() && !syncRequested;
     const hiddenIdleBlocked = hiddenIdle && (
       capabilities?.idleSync === true ||
       (now() >= lastSnapshotAt && now() - lastSnapshotAt < timings.hiddenIdle)

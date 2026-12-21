@@ -218,11 +218,12 @@ test('preview respects negotiated maxStaleMs and idleSync without losing phase s
  h.preview.draw();
  assert.ok(!h.texts.includes('42%'),'legacy ACK > 10 s is treated as stale');
 
- // Negotiated maxStaleMs keeps metrics and band-applied FPS fresh across the 10 s steady cadence.
+ // Negotiated maxStaleMs keeps metrics and band-applied FPS fresh across the 24 s steady cadence (up to 60 s).
+ h.setTime(45000);
  h.state.runtime.ack={mode:'thinking',settingsApplied:true,capabilities:{maxStaleMs:60000,idleSync:true},pageLifecycle:{visible:1},drawing:{effectiveFps:10,elapsedMs:1000}};
  h.preview.draw();
- assert.ok(h.texts.includes('42%'),'negotiated maxStaleMs keeps metrics visible past 10 s');
- assert.equal([...h.timers.values()][0].delay,100,'band effectiveFps stays active past 10 s');
+ assert.ok(h.texts.includes('42%'),'negotiated maxStaleMs keeps metrics visible past 24 s');
+ assert.equal([...h.timers.values()][0].delay,100,'band effectiveFps stays active past 24 s');
 
  // Hidden idleSync keeps desktop resource metrics live even minutes after the last band ACK.
  h.setTime(180000);

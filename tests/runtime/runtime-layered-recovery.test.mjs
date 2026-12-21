@@ -180,7 +180,7 @@ test('idleSync pauses hidden-idle snapshots completely and resumes immediately o
     }));
   }});t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(6000);
-  visible=0;await h.clock.advance(12000);
+  visible=0;await h.clock.advance(28000);
   assert.equal(h.state.ack.pageLifecycle.visible,0);
   const beforePause=h.calls.filter(c=>c.op==='snapshot').length;
   await h.clock.advance(120000);
@@ -196,7 +196,7 @@ test('idleSync pauses hidden-idle snapshots completely and resumes immediately o
   assert.equal(h.state.ack.pageLifecycle.visible,1);
 });
 
-test('steady pet page throttles to 10 s with staleMs 30000, flushes state changes immediately, and keeps page 1 at 2 s',async t=>{
+test('steady pet page throttles to 24 s with staleMs 60000, flushes state changes immediately, and keeps page 1 at 2 s',async t=>{
   let page=0;
   const h=runtimeHarness({onWrite(c,child){
     if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
@@ -214,21 +214,20 @@ test('steady pet page throttles to 10 s with staleMs 30000, flushes state change
   await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
   await h.connect();await h.clock.advance(6000);
   h.activity('thinking','a');await h.clock.advance(4000);
-  const steadyStart=h.calls.filter(c=>c.op==='snapshot').length;
   const times=[];
-  for(let s=0;s<30;s+=2){
+  for(let s=0;s<48;s+=2){
     const prev=h.calls.filter(c=>c.op==='snapshot').length;
     await h.clock.advance(2000);
     if(h.calls.filter(c=>c.op==='snapshot').length>prev)times.push(h.clock.now());
   }
-  assert.equal(times.length,3,'30 s steady pet page sends 3 snapshots at 10 s cadence');
-  for(let i=1;i<times.length;i++)assert.equal(times[i]-times[i-1],10000);
+  assert.equal(times.length,2,'48 s steady pet page sends 2 snapshots at exact 24 s cadence');
+  assert.equal(times[1]-times[0],24000);
   const latest=h.calls.filter(c=>c.op==='snapshot').at(-1).payload;
-  assert.equal(latest.staleMs,30000);
+  assert.equal(latest.staleMs,60000);
 
-  // An in-place second task arriving 8 s after the last steady ACK does not force a relaunch.
+  // An in-place second task arriving 20 s after the last steady ACK does not force a relaunch.
   const launchesBefore=h.calls.filter(c=>c.op==='launch_buddy').length;
-  await h.clock.advance(8000);
+  await h.clock.advance(20000);
   h.activity('working','b');
   await h.clock.advance(2000);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore,'fresh steady display uses snapshot wake');
@@ -243,9 +242,9 @@ test('steady pet page throttles to 10 s with staleMs 30000, flushes state change
   assert.equal(h.calls.filter(c=>c.op==='snapshot').length-p1Start,5,'page 1 updates every 2 s');
 });
 
-test('proactive graceful recycle exits hidden idle pages at threshold, avoids foreground exit, and defers competing wakes until settled',async t=>{
-  let visible=1,received=498,exitCount=0;
-  const h=runtimeHarness({timings:{recycleReceived:500},onWrite(c,child){
+test('proactive hidden-idle recycle waits for idle debounce, preserves capabilities, and stays quiet below foreground ceiling',async t=>{
+  let visible=1,received=205,exitCount=0;
+  const h=runtimeHarness({onWrite(c,child){
     if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='snapshot'){
@@ -257,21 +256,25 @@ test('proactive graceful recycle exits hidden idle pages at threshold, avoids fo
       }
       child.later(ack(c.payload,{
         exitReady:true,keepScreen:visible?'on':'off',mode:c.payload.mode,buddyTheme:c.payload.buddyTheme||'chatgpt',settingsRevision:c.payload.settingsRevision??0,settingsApplied:true,
-        received,page:0,
+        received,page:0,drawing:{frames:5000},
         wakeDisplay:{id:c.payload.wakeId||null,remainingMs:visible?20000:0,active:false},
         pageLifecycle:{created:1,createdAt:1000,visible},
         capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true,themes:['gemini','chatgpt','claude','deepseek']},
       }));
     }
   }});t.after(()=>h.runtime.stop());
-  await h.connect();await h.clock.advance(24000);
-  // While visible, even past received >= 500, Buddy is never force-exited.
-  assert.ok(h.state.ack.received>=500);
-  assert.equal(exitCount,0,'visible foreground page must not be recycled');
+  await h.connect();await h.clock.advance(30000);
+  // While visible above hidden threshold (200) but below foreground ceiling (450), Buddy is not recycled.
+  assert.ok(h.state.ack.received>=200&&h.state.ack.received<450);
+  assert.equal(exitCount,0,'visible page below foreground ceiling must not be recycled');
 
-  // Once hidden and idle at >= 500, host proactively sends command:exit once and enters quiet standby.
+  // Once hidden and idle, it waits out the 15 s idle debounce before sending command:exit.
   visible=0;
-  await h.clock.advance(14000);
+  for(let s=0;s<30&&h.state.ack.pageLifecycle.visible!==0;s+=2)await h.clock.advance(2000);
+  assert.equal(h.state.ack.pageLifecycle.visible,0);
+  await h.clock.advance(12000);
+  assert.equal(exitCount,0,'must not recycle before 15 s idle debounce');
+  await h.clock.advance(6000);
   assert.equal(exitCount,1);
   assert.equal(h.state.connection,'standby');
   assert.equal(h.state.diagnostics.pageRecycles,1);
@@ -297,16 +300,16 @@ test('proactive graceful recycle exits hidden idle pages at threshold, avoids fo
   assert.equal(h.state.ack?.buddyTheme,'gemini');
 });
 
-test('a competing activity wake during proactive recycle waits for exit teardown settle before launching',async t=>{
-  let visible=1,received=500,deferExitAck=null;
-  const h=runtimeHarness({timings:{recycleReceived:500,recycleSettle:1000},onWrite(c,child){
+test('a competing activity wake during proactive recycle waits for 3 s exit teardown settle before launching',async t=>{
+  let visible=1,received=210,deferExitAck=null;
+  const h=runtimeHarness({onWrite(c,child){
     if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='snapshot'){
       if(c.payload.command==='exit'){deferExitAck=()=>child.event(ack(c.payload,{exitReady:true,keepScreen:'off',received:++received}));return;}
       child.later(ack(c.payload,{
         exitReady:true,keepScreen:visible?'on':'off',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
-        received:++received,page:0,
+        received:++received,page:0,drawing:{frames:5000},
         wakeDisplay:{id:c.payload.wakeId||null,remainingMs:visible?20000:0,active:false},
         pageLifecycle:{created:1,createdAt:1000,visible},
         capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true},
@@ -314,8 +317,8 @@ test('a competing activity wake during proactive recycle waits for exit teardown
     }
   }});t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(6000);
-  visible=0;await h.clock.advance(14000);
-  assert.ok(deferExitAck,'recycle exit should be in flight');
+  visible=0;await h.clock.advance(44000);
+  assert.ok(deferExitAck,'recycle exit should be in flight after idle debounce');
   const launchesBefore=h.calls.filter(c=>c.op==='launch_buddy').length;
 
   // Task arrives while exit is still in flight -> must not race launch_buddy yet.
@@ -323,10 +326,10 @@ test('a competing activity wake during proactive recycle waits for exit teardown
   await h.clock.advance(500);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore);
 
-  // Band ACKs exit -> waits 1 s settle before launching fresh page.
+  // Band ACKs exit -> waits 3 s teardown settle before launching fresh page.
   visible=1;received=0;
   deferExitAck();
-  await h.clock.advance(999);
+  await h.clock.advance(2999);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore);
   await h.clock.advance(1);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore+1);
@@ -361,7 +364,7 @@ test('hello arriving while an older snapshot is in flight is not swallowed by th
   visible=1;await h.connect();await h.clock.advance(6000);
   // Hold the next steady snapshot in flight while band hides and then immediately reopens with hello.
   holdAck='next';
-  await h.clock.advance(10000);
+  await h.clock.advance(26000);
   assert.equal(typeof holdAck,'function');
   const snapsAtFlight=h.calls.filter(c=>c.op==='snapshot').length;
   visible=1;
@@ -377,15 +380,15 @@ test('hello arriving while an older snapshot is in flight is not swallowed by th
 });
 
 test('install requested during proactive recycle settle waits for teardown before starting transfer',async t=>{
-  let visible=1,received=500;
-  const h=runtimeHarness({timings:{recycleReceived:500,recycleSettle:1000},onWrite(c,child){
+  let visible=1,received=210;
+  const h=runtimeHarness({onWrite(c,child){
     if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
     if(c.op==='snapshot'){
       if(c.payload.command==='exit'){child.later(ack(c.payload,{exitReady:true,keepScreen:'off',received:++received}));return;}
       child.later(ack(c.payload,{
         exitReady:true,keepScreen:visible?'on':'off',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
-        received:++received,page:0,
+        received:++received,page:0,drawing:{frames:5000},
         wakeDisplay:{id:c.payload.wakeId||null,remainingMs:visible?20000:0,active:false},
         pageLifecycle:{created:1,createdAt:1000,visible},
         capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true},
@@ -393,7 +396,7 @@ test('install requested during proactive recycle settle waits for teardown befor
     }
   }});t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(6000);
-  visible=0;await h.clock.advance(12000);
+  visible=0;await h.clock.advance(44000);
   assert.equal(h.state.diagnostics.pageRecycles,1,'recycle ACKed and settle timer active');
   await h.runtime.dispatch({op:'install'});
   await h.clock.advance(1999);
@@ -437,7 +440,7 @@ test('silent configure without revision bump breaks hiddenIdle to sync changed s
     }));
   }});t.after(()=>h.runtime.stop());
   await h.connect();await h.clock.advance(6000);
-  visible=0;await h.clock.advance(12000);
+  visible=0;await h.clock.advance(28000);
   assert.equal(h.state.ack.pageLifecycle.visible,0);
   const idleCount=h.calls.filter(c=>c.op==='snapshot').length;
   await h.clock.advance(60000);
@@ -460,4 +463,106 @@ test('silent configure without revision bump breaks hiddenIdle to sync changed s
   await h.runtime.dispatch({op:'pause',value:false});
   await h.clock.advance(10000);
   assert.equal(h.calls.filter(c=>c.op==='snapshot').length,idleCount+1,'pre-pause hello must not replay on resume');
+});
+
+test('hidden-idle recycle triggers on rendered frames even with low received count and cancels on brief hide',async t=>{
+  let visible=1,received=40,frames=22000,exitCount=0;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'){
+      received++;
+      if(c.payload.command==='exit'){exitCount++;child.later(ack(c.payload,{exitReady:true,keepScreen:'off',received}));return;}
+      child.later(ack(c.payload,{
+        exitReady:true,keepScreen:visible?'on':'off',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+        received,page:0,drawing:{frames},
+        wakeDisplay:{id:c.payload.wakeId||null,remainingMs:visible?20000:0,active:false},
+        pageLifecycle:{created:1,createdAt:1000,visible},
+        capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true},
+      }));
+    }
+  }});t.after(()=>h.runtime.stop());
+  await h.connect();await h.clock.advance(6000);
+  visible=0;await h.clock.advance(28000);
+  assert.equal(h.state.ack.pageLifecycle.visible,0);
+  // Task arriving after only 8 s of hidden idle cancels debounce without recycling.
+  await h.clock.advance(8000);
+  assert.equal(exitCount,0);
+  visible=1;h.activity('thinking','a');
+  await h.clock.advance(12000);
+  assert.equal(exitCount,0);
+  // Ending the task and staying hidden+idle >= 15 s triggers frames-based recycle even with received < 200.
+  h.activity('completed','a');
+  await h.clock.advance(8000);
+  visible=0;
+  for(let s=0;s<30&&h.state.ack.pageLifecycle.visible!==0;s+=2)await h.clock.advance(2000);
+  assert.equal(h.state.ack.pageLifecycle.visible,0);
+  await h.clock.advance(12000);
+  assert.equal(exitCount,0,'must not recycle before 15 s idle debounce');
+  await h.clock.advance(6000);
+  assert.equal(exitCount,1);
+  assert.equal(h.state.diagnostics.pageRecycles,1);
+  assert.equal(h.state.connection,'standby');
+});
+
+test('foreground safety recycle exits and automatically relaunches long-running active pet pages without blind snapshots or loops',async t=>{
+  let page=0,received=150,frames=40000,createdAt=1000,exitCount=0,resetOnExit=true;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'){
+      if(c.payload.page!=null)page=c.payload.page;
+      if(c.payload.command==='exit'){
+        exitCount++;
+        child.later(ack(c.payload,{exitReady:true,keepScreen:'off',received:++received}));
+        if(resetOnExit){received=0;frames=10;createdAt+=10000;}
+        return;
+      }
+      child.later(ack(c.payload,{
+        exitReady:true,keepScreen:'on',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+        received:++received,page,drawing:{frames},
+        wakeDisplay:{id:c.payload.wakeId||'w1',remainingMs:120000,active:c.payload.activityHoldMs>0},
+        pageLifecycle:{created:1,createdAt,visible:1},
+        capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true,page:true},
+      }));
+    }
+  }});t.after(()=>h.runtime.stop());
+  await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
+  // Idle visible pet page (no active sessions) is not abruptly force-exited while glanced at.
+  await h.connect();await h.clock.advance(6000);
+  assert.equal(exitCount,0,'idle visible pet page waits for natural hide rather than abrupt foreground exit');
+  // Resource page (page 1) does not trigger foreground safety recycle while user is viewing metrics.
+  page=1;
+  h.activity('working','a');
+  await h.clock.advance(12000);
+  assert.equal(exitCount,0,'resource page must not trigger foreground recycle');
+
+  // Switching back to pet page 0 with frames >= 40000 triggers exit -> 3 s settle -> automatic relaunch.
+  page=0;
+  const launchesBefore=h.calls.filter(c=>c.op==='launch_buddy').length;
+  await h.clock.advance(4000);
+  assert.equal(exitCount,1,'foreground safety recycle sends command:exit once');
+  assert.equal(h.state.connection,'standby');
+  assert.equal(h.state.diagnostics.pageRecycles,1);
+  assert.equal(h.state.diagnostics.phase,'page_recycled');
+  const snapsAtStandby=h.calls.filter(c=>c.op==='snapshot').length;
+  await h.clock.advance(2999);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore,'waits 3 s settle before relaunching');
+  assert.equal(h.calls.filter(c=>c.op==='snapshot').length,snapsAtStandby,'sends 0 blind snapshots to exited page');
+  await h.clock.advance(1);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore+1,'relaunches fresh Buddy page for active task');
+  await h.clock.advance(4000);
+  assert.equal(h.state.connection,'connected');
+  assert.equal(h.state.ack.received,1);
+  assert.equal(h.state.diagnostics.ackTimeouts,0);
+  assert.equal(h.state.diagnostics.firstAnomaly,null);
+
+  // Anti-loop cooldown: if a stubborn page retains the same pageCreatedAt and high frames, it does not loop exits.
+  resetOnExit=false;frames=40005;
+  await h.clock.advance(26000);
+  assert.equal(exitCount,2);
+  await h.clock.advance(15000);
+  assert.equal(h.state.connection,'connected');
+  await h.clock.advance(60000);
+  assert.equal(exitCount,2,'cooldown prevents exit/relaunch loop on unchanged page');
 });

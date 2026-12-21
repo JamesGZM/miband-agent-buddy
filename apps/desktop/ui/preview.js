@@ -27,7 +27,7 @@ export function startPreview(getState, {
     if (!r?.lastAckAt) return false;
     if (r.ack?.capabilities?.idleSync === true && r.ack?.pageLifecycle?.visible === 0) return true;
     const maxStale = r.ack?.capabilities?.maxStaleMs;
-    const windowMs = Number.isInteger(maxStale) && maxStale >= 10000 ? Math.min(30000, maxStale) : 10000;
+    const windowMs = Number.isInteger(maxStale) && maxStale >= 10000 ? Math.min(60000, maxStale) : 10000;
     return wallNow() - r.lastAckAt < windowMs;
   }
   function prepareFrame({runtime: r, theme, online, bandPage}, timestamp, mode) {
