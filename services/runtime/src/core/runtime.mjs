@@ -239,7 +239,7 @@ export const DEFAULT_TIMINGS = Object.freeze({
   hiddenIdle: 8000, activeSteady: 24000, steadyStale: 60000,
   recycleReceived: 200, recycleFrames: 20000, recycleIdleDelay: 15000,
   recycleActiveReceived: 450, recycleActiveFrames: 40000,
-  recycleExit: 3000, recycleSettle: 3000, recycleCooldown: 300000,
+  recycleExit: 3000, recycleSettle: 8000, recycleCooldown: 300000,
   buddy: 30000, probeRetry: 5000, charging: 2000,
 });
 function petDeliveryKey(p) {
@@ -306,7 +306,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   const batteryAlert=createBatteryAlert();
   let batteryAt=0,batteryPolled=false,batteryDevice=null,chargingKnown=null,chargingTimer=null,probeFailures=0,buddyDisplayed=false,unresponsive=false;
   let lastSnapshotAt=0,lastAckedPetKey=null,pendingPetKey=null,syncRequested=false,standbyIdleProbes=0;
-  let recycleExit=null,recycleTimer=null,recycleSettleTimer=null,recycledIdle=false,recycleRelaunch=false;
+  let recycleExit=null,recycleTimer=null,recycleSettleTimer=null,recycleRetryTimer=null,recycledIdle=false,recycleRelaunch=false,recycleRelaunchRetries=0;
   let hiddenIdleSince=null,lastForegroundRecycleAt=null,lastRecycledPageAt=null;
   let responseRecoveryTimer=null,responseRecoveryAttempted=false;
   let prepareRecovery=null,deviceAfterWake=false;
@@ -508,6 +508,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     clearResponseRecovery();
     clearPrepareRecovery();
     clearReconnectWake();
+    clearRecycleRetry();
     recycledIdle = false;
     standbyIdleProbes = 0;
     settleOperation("cancelled", "superseded");
@@ -584,6 +585,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
   }
   function missingBuddy() {
     clearBuddyCheck();
+    clearRecycleRetry();
     state.installed = false;
     state.buddy = checkedBuddyState(state.buddy, {installed: false, versionCode: null}, now());
   }
@@ -598,6 +600,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     recycledIdle = false;
     standbyIdleProbes = 0;
     clearReconnectWake();
+    if(event.reason!==PAGE_RECYCLE_WAKE)clearRecycleRetry();
     if(event.reason!==RESPONSE_RECOVERY)clearResponseRecovery();
     if(event.reason!==PREPARE_RECOVERY)clearPrepareRecovery();
     clearPending();
@@ -605,21 +608,52 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
     state.wake = { reason: event.reason, status: inPlace ? "awaiting_ack" : "sending", at: now() };
     if(inPlace)diagnostics.snapshotWakes=Math.min(1000000,diagnostics.snapshotWakes+1);
     else sendWakeLaunch(wakeFlight);
+    const owner = transport;
     wakeDeadline = schedule(() => {
-      if(wakeFlight?.reason===PREPARE_RECOVERY)clearPrepareRecovery();
-      const code = wakeFlight?.acknowledged ? "display_unconfirmed" : "no_response";
+      const failed = wakeFlight;
+      if(failed?.reason===PREPARE_RECOVERY)clearPrepareRecovery();
+      const code = failed?.acknowledged ? "display_unconfirmed" : "no_response";
       state.wake = { ...state.wake, status: code === "no_response" ? "unconfirmed" : "display_unconfirmed" };
-      if (ownsWake(wakeFlight)) settleOperation("failed", code);
+      if (ownsWake(failed)) settleOperation("failed", code);
       clearWake(); clearPending();
       state.connection = "standby";
+      if (failed?.reason === PAGE_RECYCLE_WAKE && code === "no_response") handleFailedRecycleWake(owner, true);
       retryAt = now() + deliveryRetry();
       publish();
     }, timings.wake);
   }
   function clearInstallExit(){cancel(installStart);installStart=null;installExit=null;}
+  function clearRecycleRetry(){
+    cancel(recycleRetryTimer);recycleRetryTimer=null;
+    recycleRelaunchRetries=0;
+    wakePolicy.clearConnection(PAGE_RECYCLE_WAKE);
+  }
+  function scheduleRecycleRetry(owner){
+    cancel(recycleRetryTimer);
+    recycleRetryTimer=schedule(()=>{
+      recycleRetryTimer=null;
+      if(owner!==transport || closing || !desired || paused || operationActive() || wakeFlight ||
+          recycleExit || recycleSettleTimer || state.installed===false ||
+          !LINK_READY.includes(state.connection) || agent.status().activeSessions===0) return;
+      wakePolicy.requestConnection(PAGE_RECYCLE_WAKE);
+      launchPendingWake();
+    },timings.recycleSettle);
+  }
+  function handleFailedRecycleWake(owner, allowRetry){
+    if(owner!==transport || closing || !desired)return;
+    recycledIdle=true;
+    if(allowRetry && recycleRelaunchRetries>0 && !paused && !operationActive() &&
+        state.installed!==false && LINK_READY.includes(state.connection) && agent.status().activeSessions>0){
+      recycleRelaunchRetries--;
+      scheduleRecycleRetry(owner);
+    }else{
+      clearRecycleRetry();
+    }
+  }
   function clearRecycleExit(){
     cancel(recycleTimer);recycleTimer=null;
     cancel(recycleSettleTimer);recycleSettleTimer=null;
+    clearRecycleRetry();
     recycleExit=null;
     recycleRelaunch=false;
   }
@@ -654,6 +688,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       if (owner !== transport || closing || !desired) return;
       if (shouldRelaunch && !paused && !operationActive() && state.installed !== false &&
           LINK_READY.includes(state.connection) && agent.status().activeSessions > 0) {
+        recycleRelaunchRetries = 1;
         wakePolicy.requestConnection(PAGE_RECYCLE_WAKE);
       }
       launchPendingWake();
@@ -859,6 +894,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       }
       if(event.event==='ack' && event.ack?.v===1 && event.ack?.type==='hello'){
         if(!paused && desired && LINK_READY.includes(state.connection) && !recycleExit){
+          clearRecycleRetry();
           recycledIdle=false;
           standbyIdleProbes=0;
           unresponsive=false;
@@ -875,6 +911,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         const ack = mergeCompactAck(event.ack, state.ack);
         clearResponseRecovery();
         clearPrepareRecovery();
+        clearRecycleRetry();
         if(ack.keepScreen==='on' && ack.pageLifecycle?.visible===1)responseRecoveryAttempted=false;
         diagnose('connected');probeFailures=0;unresponsive=false;standbyIdleProbes=0;recycledIdle=false;clearProbe();
         diagnostics.recoveryLayer='none';
@@ -1011,10 +1048,11 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
           state.connection = "waiting";
           retryAt = now() + timings.launch;
         } else {
-          rememberPrepareFailure(wakeFlight,event.code);
+          const failed = wakeFlight;
+          if(failed.reason!==PAGE_RECYCLE_WAKE)rememberPrepareFailure(failed,event.code);
           diagnose('native_error',diagnosticCodes.includes(event.code)?event.code:'operation_failed');
           state.wake = {...state.wake, status: "failed", code: event.code};
-          if (ownsWake(wakeFlight)) {
+          if (ownsWake(failed)) {
             // A missing package is a valid inventory result, and cannot be woken.
             if (operation.kind === "check_buddy" && event.code === "app_missing") settleOperation("done");
             else settleOperation("failed", event.code || "launch_failed");
@@ -1023,6 +1061,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
             missingBuddy();
           }
           clearWake();
+          if (failed.reason === PAGE_RECYCLE_WAKE) handleFailedRecycleWake(child, event.code !== "app_missing");
         }
         publish(); return;
       }
@@ -1145,7 +1184,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
       case "pause":
         cancelResponseRecovery();
         clearChargingRecovery();
-        if(c.value){completions.clear();syncRequested=false;}
+        if(c.value){clearRecycleRetry();completions.clear();syncRequested=false;}
         const checkAfterPause = !!c.value && buddyFromLaunch && !operationActive();
         const resuming = paused && !c.value;
         paused = !!c.value;
@@ -1157,6 +1196,7 @@ export function createRuntime({createTransport, sample, makeId, packagePath, ban
         break;
       case "reset_activity":
         cancelResponseRecovery();
+        clearRecycleRetry();
         completions.clear();clearChargingRecovery();
         agent.reset();
         wakePolicy.clearEvents();

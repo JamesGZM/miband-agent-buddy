@@ -300,7 +300,7 @@ test('proactive hidden-idle recycle waits for idle debounce, preserves capabilit
   assert.equal(h.state.ack?.buddyTheme,'gemini');
 });
 
-test('a competing activity wake during proactive recycle waits for 3 s exit teardown settle before launching',async t=>{
+test('a competing activity wake during proactive recycle waits for 8 s exit teardown settle before launching',async t=>{
   let visible=1,received=210,deferExitAck=null;
   const h=runtimeHarness({onWrite(c,child){
     if(c.op==='launch_buddy')child.later({event:'result',id:c.id,ok:true});
@@ -326,10 +326,10 @@ test('a competing activity wake during proactive recycle waits for 3 s exit tear
   await h.clock.advance(500);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore);
 
-  // Band ACKs exit -> waits 3 s teardown settle before launching fresh page.
+  // Band ACKs exit -> waits 8 s teardown settle before launching fresh page.
   visible=1;received=0;
   deferExitAck();
-  await h.clock.advance(2999);
+  await h.clock.advance(7999);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore);
   await h.clock.advance(1);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore+1);
@@ -537,7 +537,7 @@ test('foreground safety recycle exits and automatically relaunches long-running 
   await h.clock.advance(12000);
   assert.equal(exitCount,0,'resource page must not trigger foreground recycle');
 
-  // Switching back to pet page 0 with frames >= 40000 triggers exit -> 3 s settle -> automatic relaunch.
+  // Switching back to pet page 0 with frames >= 40000 triggers exit -> 8 s settle -> automatic relaunch.
   page=0;
   const launchesBefore=h.calls.filter(c=>c.op==='launch_buddy').length;
   await h.clock.advance(4000);
@@ -546,8 +546,8 @@ test('foreground safety recycle exits and automatically relaunches long-running 
   assert.equal(h.state.diagnostics.pageRecycles,1);
   assert.equal(h.state.diagnostics.phase,'page_recycled');
   const snapsAtStandby=h.calls.filter(c=>c.op==='snapshot').length;
-  await h.clock.advance(2999);
-  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore,'waits 3 s settle before relaunching');
+  await h.clock.advance(7999);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore,'waits 8 s settle before relaunching');
   assert.equal(h.calls.filter(c=>c.op==='snapshot').length,snapsAtStandby,'sends 0 blind snapshots to exited page');
   await h.clock.advance(1);
   assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesBefore+1,'relaunches fresh Buddy page for active task');
@@ -565,4 +565,124 @@ test('foreground safety recycle exits and automatically relaunches long-running 
   assert.equal(h.state.connection,'connected');
   await h.clock.advance(60000);
   assert.equal(exitCount,2,'cooldown prevents exit/relaunch loop on unchanged page');
+});
+
+test('foreground recycle retries once after a dropped relaunch and enters quiet standby if retry also fails',async t=>{
+  let received=150,frames=100,createdAt=1000,dropLaunches=0,appAlive=true;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy'){
+      child.later({event:'result',id:c.id,ok:true});
+      if(dropLaunches>0){dropLaunches--;}
+      else{appAlive=true;received=0;frames=5;createdAt+=10000;}
+    }
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'){
+      if(c.payload.command==='exit'){
+        appAlive=false;
+        child.later(ack(c.payload,{exitReady:true,keepScreen:'off',received:++received}));
+        return;
+      }
+      if(!appAlive)return;
+      child.later(ack(c.payload,{
+        exitReady:true,keepScreen:'on',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+        received:++received,page:0,drawing:{frames},
+        wakeDisplay:{id:c.payload.wakeId||'w1',remainingMs:120000,active:c.payload.activityHoldMs>0},
+        pageLifecycle:{created:1,createdAt,visible:1},
+        capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true,page:true},
+      }));
+    }
+  }});t.after(()=>h.runtime.stop());
+  await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
+  await h.connect();
+  h.activity('thinking','a');
+  await h.clock.advance(14000);
+  assert.equal(h.state.connection,'connected');
+  assert.equal(h.state.diagnostics.pageRecycles,0);
+
+  // Drop the first post-recycle launch_buddy; the single bounded retry must recover cleanly.
+  frames=40000;dropLaunches=1;
+  for(let s=0;s<40&&h.state.diagnostics.pageRecycles<1;s+=2)await h.clock.advance(2000);
+  assert.equal(h.state.diagnostics.pageRecycles,1);
+  assert.equal(h.state.connection,'standby');
+  const launchesAfterExit=h.calls.filter(c=>c.op==='launch_buddy').length;
+  await h.clock.advance(7999);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit,'waits 8 s settle before relaunching');
+  await h.clock.advance(1);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit+1,'first relaunch after 8 s settle');
+  // Wake deadline expires at 15 s with no_response -> must stop blind snapshots and wait 8 s before 1 bounded retry.
+  await h.clock.advance(15000);
+  assert.equal(h.state.connection,'standby');
+  const snapsAtBackoff=h.calls.filter(c=>c.op==='snapshot').length;
+  await h.clock.advance(7999);
+  assert.equal(h.calls.filter(c=>c.op==='snapshot').length,snapsAtBackoff,'sends 0 blind snapshots during retry backoff');
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit+1);
+  await h.clock.advance(1);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit+2,'bounded single retry fires at +8 s');
+  await h.clock.advance(4000);
+  assert.equal(h.state.connection,'connected');
+  assert.equal(h.state.ack.received,1);
+
+  // If BOTH relaunch attempts are dropped, runtime stays in quiet standby instead of looping ack_timeouts.
+  frames=40010;dropLaunches=2;
+  for(let s=0;s<40&&h.state.diagnostics.pageRecycles<2;s+=2)await h.clock.advance(2000);
+  assert.equal(h.state.diagnostics.pageRecycles,2);
+  const launchesAtSecondExit=h.calls.filter(c=>c.op==='launch_buddy').length;
+  // 8 s settle + 15 s wake timeout + 8 s retry backoff + 15 s retry timeout = 46 s.
+  await h.clock.advance(46000);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAtSecondExit+2,'attempts initial relaunch + 1 retry only');
+  assert.equal(h.state.connection,'standby');
+  const snapsAtQuiet=h.calls.filter(c=>c.op==='snapshot').length;
+  const timeoutsAtQuiet=h.state.diagnostics.ackTimeouts;
+  await h.clock.advance(60000);
+  assert.equal(h.calls.filter(c=>c.op==='snapshot').length,snapsAtQuiet,'stays quiet in standby with 0 blind snapshots');
+  assert.equal(h.state.diagnostics.ackTimeouts,timeoutsAtQuiet,'no ack_timeout storm after exhausted retry');
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAtSecondExit+2,'never loops relaunches');
+
+  // A subsequent real activity event immediately wakes Buddy again.
+  h.activity('working','b');
+  await h.clock.advance(4000);
+  assert.equal(h.state.connection,'connected');
+  assert.equal(h.state.ack.received,1);
+});
+
+test('pause cancels a pending foreground recycle retry and failed launch_buddy result stays quiet',async t=>{
+  let received=150,frames=100,failLaunch=false,appAlive=true;
+  const h=runtimeHarness({onWrite(c,child){
+    if(c.op==='launch_buddy'){
+      if(failLaunch)child.later({event:'result',id:c.id,ok:false,code:'app_launch_failed'});
+      else{appAlive=true;received=0;frames=5;child.later({event:'result',id:c.id,ok:true});}
+    }
+    if(c.op==='ping')child.later({event:'result',id:c.id,ok:true});
+    if(c.op==='snapshot'){
+      if(c.payload.command==='exit'){appAlive=false;child.later(ack(c.payload,{exitReady:true,keepScreen:'off',received:++received}));return;}
+      if(!appAlive)return;
+      child.later(ack(c.payload,{
+        exitReady:true,keepScreen:'on',mode:c.payload.mode,buddyTheme:'chatgpt',settingsRevision:0,settingsApplied:true,
+        received:++received,page:0,drawing:{frames},
+        wakeDisplay:{id:c.payload.wakeId||'w1',remainingMs:120000,active:c.payload.activityHoldMs>0},
+        pageLifecycle:{created:1,createdAt:1000,visible:1},
+        capabilities:{compactAck:true,activityHold:true,maxActivityHoldMs:120000,maxStaleMs:60000,idleSync:true,page:true},
+      }));
+    }
+  }});t.after(()=>h.runtime.stop());
+  await h.runtime.dispatch({op:'configure',settings:{activityKeepAwake:true}});
+  await h.connect();
+  h.activity('thinking','a');
+  await h.clock.advance(14000);
+  assert.equal(h.state.connection,'connected');
+
+  frames=40000;failLaunch=true;
+  for(let s=0;s<40&&h.state.diagnostics.pageRecycles<1;s+=2)await h.clock.advance(2000);
+  assert.equal(h.state.diagnostics.pageRecycles,1);
+  const launchesAfterExit=h.calls.filter(c=>c.op==='launch_buddy').length;
+  await h.clock.advance(8000);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit+1);
+  // Immediately after failed launch_buddy result, runtime must stay quiet (0 blind snapshots).
+  const snapsAfterFail=h.calls.filter(c=>c.op==='snapshot').length;
+  await h.clock.advance(4000);
+  assert.equal(h.calls.filter(c=>c.op==='snapshot').length,snapsAfterFail);
+  // Pausing before the 8 s retry backoff expires cancels the scheduled retry so it never fires.
+  await h.runtime.dispatch({op:'pause',value:true});
+  await h.clock.advance(20000);
+  assert.equal(h.calls.filter(c=>c.op==='launch_buddy').length,launchesAfterExit+1,'pause cancels pending recycle retry');
 });
