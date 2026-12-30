@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ACCENTS = ['#647fff','#78edff','#a192ff','#eba270','#ffbd64','#76cdb8','#8fa2ff','#edaa79',
            '#94b5ff','#77edbd','#728bff','#f3eee5','#f0f4f0','#ffffff','#000000','#4f8fff',
            '#79cfc3','#a6b7fa','#d39be0','#ebd080','#f09caa','#65d9bc','#efb86c','#c795e8',
-           '#ee92a5','#8cd8ee','#4d6bfe','#64d6be','#e9b67d','#bd9ae8','#e992b1','#8acdeb']
+           '#ee92a5','#8cd8ee','#4d6bfe','#64d6be','#e9b67d','#bd9ae8','#e992b1','#8acdeb',
+           '#9b7bff','#5fa8ff','#f07d9e','#67dfc2','#f2be72','#8cd8ff','#a78bfa','#eeeafd']
 
 
 def main():

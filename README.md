@@ -39,7 +39,7 @@ Turn Xiaomi Smart Band 9 into a display beside your keyboard: AI task status, an
 
 | Follow your AI | See every task | Keep your computer in view |
 | --- | --- | --- |
-| Animated ChatGPT, Claude and DeepSeek companions. | A shared multicolor ring keeps independent tasks visible. | CPU, memory and disk usage on a dedicated display beside your keyboard. |
+| Animated Gemini, ChatGPT, Claude and DeepSeek companions. | A shared multicolor ring keeps independent tasks visible. | CPU, memory and disk usage on a dedicated display beside your keyboard. |
 
 Optional task keep-awake and completion vibration · Band management · Desktop tray controls
 
@@ -102,7 +102,7 @@ Copy the complete setup instructions from **AI connections** into the AI tool yo
 | --- | --- |
 | Codex and Claude Code | Use a user-wide lifecycle callback supported by the host to invoke the bundled CLI. |
 | Claude Desktop Code | Use the Claude Code integration when the local Code session supports its callbacks. |
-| Custom tools, including DeepSeek-based harnesses | Lifecycle callbacks through the local integration interface |
+| Custom tools, including Gemini- or DeepSeek-based harnesses | Lifecycle callbacks through the local integration interface |
 
 Ordinary ChatGPT and Claude chats do not currently provide automatic task synchronization. Custom integrations need actual task lifecycle events. See the [integration guide](docs/en/development/hooks.md) for setup details and supported events.
 
@@ -116,7 +116,7 @@ Ordinary ChatGPT and Claude chats do not currently provide automatic task synchr
 
 ## Known issues
 
-- **Vela foreground reclamation during extended keep-awake**: Xiaomi Vela enforces strict wearable memory and power management and does not guarantee permanent foreground residency. During long keep-awake sessions, the band may return to the watch face and dim while Bluetooth stays connected; the desktop app then briefly shows "Waking Buddy…" (~10–15 s) while automatically relaunching Buddy.
+- **Vela foreground reclamation and proactive page recycling during extended keep-awake**: Xiaomi Vela enforces strict wearable memory and power management and does not guarantee permanent foreground residency. During long continuous sessions, either Vela may reclaim Buddy or the desktop runtime may proactively exit and relaunch Buddy (8-second teardown settle) to stay below firmware memory ceilings while Bluetooth stays connected.
 - **Bluetooth disconnects**: The band can occasionally disconnect from the Mac during use; the runtime retries automatically with bounded backoff.
 
 Earlier reports of freezes, reinstall restarts and unbounded transport stalls were addressed across Desktop **0.7.11–0.7.12** and Buddy **0.5.22–0.5.23**. See [testing and limitations](docs/en/testing.md#current-limitations) if you still encounter a band restart.
@@ -137,7 +137,7 @@ Bug reports, translations, documentation, device testing and code contributions 
 
 MiBand Agent Buddy is licensed under [AGPL-3.0-only](LICENSE). Third-party components retain their respective licenses; see [Third-party notices](THIRD_PARTY_NOTICES.md).
 
-This is an independent community project and is not affiliated with Xiaomi, OpenAI, Anthropic or DeepSeek.
+This is an independent community project and is not affiliated with Xiaomi, Google, OpenAI, Anthropic or DeepSeek.
 
 ## Acknowledgements
 

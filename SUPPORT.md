@@ -32,7 +32,7 @@ Include:
 - Band model and firmware version, if the problem involves a band.
 - Steps to reproduce, expected behavior and actual behavior.
 - Whether this is first-time setup, an update or a reconnect.
-- Sanitized screenshots or error text, and any workaround you found.
+- Sanitized screenshots, error text, or relevant excerpts from the sanitized `health.json` / `events.jsonl` diagnostic files (never the whole app-data directory), and any workaround you found.
 
 Never attach credentials, account cookies, device keys, Bluetooth addresses, raw device traffic, prompts or conversation content. See [SECURITY.md](SECURITY.md) for private vulnerability reporting and safe diagnostics.
 

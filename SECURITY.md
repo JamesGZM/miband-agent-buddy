@@ -20,7 +20,7 @@ On macOS, preferences and account credentials are stored under:
 
 The directory uses permission `0700` and private files use `0600`. Credentials are not stored in Keychain and are not encrypted by this app. Processes running as the same macOS user may be able to read them. Do not upload or share this directory.
 
-Logging out removes the saved credential file and account-specific selection records. It does not revoke other Xiaomi account sessions. Device status is used locally; the desktop state excludes serial numbers and IMEI.
+Logging out removes the saved credential file and account-specific selection records. It does not revoke other Xiaomi account sessions. Device status is used locally; the desktop state excludes serial numbers and IMEI. Runtime diagnostics persist only sanitized counters and transition records (`health.json` and a bounded 200-entry `events.jsonl`) without credentials, Bluetooth addresses, serial numbers, prompts or transcripts.
 
 Windows preview builds use Tauri’s per-user app-data directory (`%APPDATA%/io.github.jamesgzm.miband-agent-buddy/`). Preferences and credentials are protected with user-scoped Windows DPAPI before being written. There is no plaintext fallback; copying the files is not an account migration. Processes running as the same Windows user can still request decryption. Do not share this directory.
 

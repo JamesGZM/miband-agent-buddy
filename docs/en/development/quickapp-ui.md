@@ -12,7 +12,7 @@ Use native `div`, `text` and arc `progress` components for the existing interfac
 | --- | --- |
 | Characters, outlines, resource rings and animation | Generate geometry in code; do not restore PNG frame sequences or full-screen UI images. |
 | Band launcher icon | Keep the required `common/icon.png`, generated from the approved master. It is separate from page rendering. |
-| Desktop theme thumbnails | Keep the three generated thumbnails on the Mac; do not package them in the band RPK. |
+| Desktop theme thumbnails | Keep the four generated thumbnails on the Mac (Gemini, ChatGPT, Claude, DeepSeek); do not package them in the band RPK. |
 | Future bitmap requirement | Explain why native drawing is unsuitable, minimize dimensions/count and measure package size, decoded memory and device behavior. |
 
 The current build audits the RPK and permits exactly one image: the launcher icon. An intentional asset-policy change must update that audit and its documentation together. Small compressed files can still consume decoded memory and caches. Code drawing also has a cost: excessive nodes, observers or per-frame allocations can perform poorly. Compare actual workloads before claiming a performance benefit.
@@ -27,7 +27,7 @@ The current build audits the RPK and permits exactly one image: the launcher ico
 | `apps/band/src/pages/index/index.ux` | Native templates, styles and text layout. |
 | `apps/desktop/ui/preview.js` | Canvas reconstruction of the same native geometry and timing. |
 | `scripts/prepare_shared.py` | Generated Vela/browser adapters for canonical shared modules. |
-| `scripts/render_band_ui.py` | Three desktop thumbnails and retirement of known obsolete frame directories. |
+| `scripts/render_band_ui.py` | Four desktop thumbnails and retirement of known obsolete frame directories. |
 | `scripts/prepare_band_icon.py` | Launcher icon from `apps/desktop/artwork/app-icon.png`. |
 
 Edit these sources and generators, then rebuild. Do not hand-edit staged app copies or generated assets. Remove obsolete resources through their owning generator; do not delete unrelated local files as cleanup.
@@ -44,7 +44,7 @@ Multi-AI state calculations belong on the Mac: aggregate sessions, select priori
 
 Applied memory optimizations: diagnostic counters and resource interpolation state stay in controller closures rather than the observed page model. Constant resource labels and immutable base styles use static bindings; a palette change recreates keyed base nodes. Values and moving highlights remain dynamic. Palette caches compare their bounded color list without allocating a joined key each frame. Native brightness requests run only on foreground/settings changes, not animation ticks. Do not add periodic `runGC`: the official memory guide warns frequent GC can stutter.
 
-`buddyFps` accepts integers from 10 to 30, defaults to 10 and is edited using a number input with Save or Enter. Power saving forces an effective 10 FPS without discarding the selected value. The desktop preview uses the same geometry and effective rate; fresh ACK timing anchors its animation phase. It reconstructs the scene and is not a device screen capture. Font and rasterization differences still need visual comparison.
+`buddyFps` accepts integers from 10 to 30, defaults to 10 and is edited using a number input with Save or Enter. Power saving forces an effective 10 FPS without discarding the selected value, and multi-color pet rendering on the band also caps effective cadence at 10 FPS with a 32 ms yield floor on heavy/over-budget frames so animation cannot starve Vela interconnect or input. The desktop preview uses the same geometry and effective rate; fresh ACK timing anchors its animation phase. It reconstructs the scene and is not a device screen capture. Font and rasterization differences still need visual comparison.
 
 The selected FPS and ACK `drawing.effectiveFps` describe a scheduling target. Neither they nor the JavaScript frame counter measure delivered panel FPS. The sustainable upper limit and battery cost remain unmeasured; 30 FPS is a test target, not a performance guarantee.
 
