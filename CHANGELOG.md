@@ -4,6 +4,25 @@
 
 Notable changes are documented here. Desktop and Buddy versions are maintained independently.
 
+## [0.7.12] - 2026-12-30
+
+### Added
+
+- Add the **Gemini** band theme (four-point star glyph with Gemini periwinkle/indigo palette, placed first in the band theme list and capability-gated via `themes`) and a matching **Gemini** desktop app appearance theme, with a responsive 4-card band theme strip.
+- Persist a bounded 200-entry sanitized `events.jsonl` diagnostic transition log alongside `health.json` (recording page restarts and proactive recycles while suppressing repetitive idle standby churn).
+
+### Improved
+
+- Buddy **0.5.23 / code 48** hardens long-running multi-task stability: caps multi-color pet rendering at 10 FPS, raises the heavy/over-budget frame-yield floor to 32 ms, hides the non-loading breathing border during loading modes, and advertises `compactAck`, `maxStaleMs`, and `idleSync` with a debounced `{v:1,type:'hello'}` wake-sync hint.
+- Negotiate compact steady-state ACKs, throttle unchanged visible pet-page sync up to 24 seconds (with a 60-second band staleness bound and matching desktop preview freshness), pause hidden-idle snapshots completely on `idleSync`-capable bands, and back off idle standby probes (30 s to 5 min) and steady battery polls (30 s).
+- Add two-tier proactive page recycling via `command: 'exit'` to keep the Quick App below firmware memory ceilings: invisible hidden-idle recycle after 15 s once a page reaches 200 messages or 20,000 frames, and bounded foreground safety recycle once an active pet page reaches 450 messages or 40,000 frames (8-second teardown settle, automatic relaunch, at most one bounded 8-second retry on dropped/failed launch before settling into quiet standby, and a 5-minute anti-loop cooldown).
+- Adapt desktop UI chrome, fonts, scrollbars and tray behavior for Windows, and document prolonged screen-on hardware wear guidance and Vela foreground reclamation behavior.
+
+### Verification limits
+
+- Local checks passed with 431 Node tests, architecture boundaries (143 source files), 52 desktop Rust tests, 18 transport Rust tests and patched SAR tests. A ~6-day 22-hour local endurance run on Smart Band 9 NFC firmware 3.1.32 using the same runtime and band source (prior to the final `0.5.23 / code 48` version bump) observed 110 proactive page recycles, 4 ACK timeouts, 0 ping timeouts and 0 channel errors (`starts: 6`, `closes: 5` across host reconnects); fresh RPK installation of `0.5.23 / code 48` across additional devices and every host's automatic callbacks remain unverified.
+- Mac packages remain ad-hoc signed and not Apple-notarized. Windows installers remain unsigned and experimental; Windows Bluetooth/SPP has not been tested on real Windows hardware.
+
 ## [0.7.11] - 2026-12-08
 
 ### Improved
